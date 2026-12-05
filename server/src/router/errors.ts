@@ -40,11 +40,29 @@ export function extractUpstreamMessage(body: string): string {
   return body.slice(0, 300);
 }
 
+const HARD_QUOTA_RE = /(insufficient[_ ]quota|exceeded your current quota|credit balance|out of credits|billing)/i;
+
+/** Retry hint inside an error message: "retry after 28s", "try again in 1.5 seconds", "retry in 2 minutes". */
+export function retryHintMs(message: string): number | undefined {
+  const m = /(?:retry|try again)\s+(?:after|in)\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b/i.exec(message);
+  if (!m) return undefined;
+  const n = parseFloat(m[1]);
+  const u = (m[2] ?? 's').toLowerCase();
+  const ms = u.startsWith('ms') || u.startsWith('milli') ? n : u.startsWith('m') ? n * 60_000 : n * 1000;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : undefined;
+}
+
 /** Classify an upstream HTTP error response. */
 export function classifyHttpError(status: number, body: string, headers: Record<string, string | string[] | undefined> = {}): ClassifiedError {
   const message = extractUpstreamMessage(body) || `Upstream returned HTTP ${status}`;
-  const retryAfterMs = parseRetryAfter(headers['retry-after']);
+  const hinted = retryHintMs(message);
+  const retryAfterMs = parseRetryAfter(headers['retry-after']) ?? hinted;
   const base = { status, message, upstreamBody: body.slice(0, 2000), retryAfterMs };
+  // "Free limit reached … retry after 28s" (some providers answer 402 for short per-IP limits): a short
+  // rate limit, not an exhausted account — cool the key down for the hinted time instead of the quota cooldown.
+  if ((status === 402 || status === 429) && hinted != null && hinted <= 10 * 60_000 && !HARD_QUOTA_RE.test(message)) {
+    return { ...base, kind: 'rate_limit', retrySame: false, failover: true, countsForCircuit: false };
+  }
   if (status === 402 || (status === 429 && QUOTA_RE.test(message))) {
     return { ...base, kind: 'quota', retrySame: false, failover: true, countsForCircuit: false };
   }

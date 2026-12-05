@@ -166,3 +166,17 @@ describe('planner strategies', () => {
     expect(skipped[0].reason).toContain('Vision');
   });
 });
+
+describe('error classification: retry hints in 402/429 bodies (v1.1)', () => {
+  it('treats "free limit … retry after Ns" as a short rate limit, keeps real quota errors as quota', async () => {
+    const { classifyHttpError, retryHintMs } = await import('../../server/src/router/errors.js');
+    expect(retryHintMs('Retry after 28s, or get a key')).toBe(28_000);
+    expect(retryHintMs('please try again in 1.5 seconds')).toBe(1500);
+    expect(retryHintMs('retry in 2 minutes')).toBe(120_000);
+    const free = classifyHttpError(402, JSON.stringify({ error: { message: 'Free limit reached: 1 reply every 45 seconds per IP. Retry after 28s' } }));
+    expect(free.kind).toBe('rate_limit');
+    expect(free.retryAfterMs).toBe(28_000);
+    expect(classifyHttpError(402, JSON.stringify({ error: { message: 'Payment required' } })).kind).toBe('quota');
+    expect(classifyHttpError(429, JSON.stringify({ error: { message: 'You exceeded your current quota, retry after 20s' } })).kind).toBe('quota');
+  });
+});
