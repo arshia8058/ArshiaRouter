@@ -12,7 +12,7 @@ import type { AdapterContext, GatewayRequest } from '../adapters/types.js';
 import { classifyNetworkError } from '../router/errors.js';
 import type { Model, Provider, ProviderKey } from '../types.js';
 
-export type TestMode = 'chat' | 'stream' | 'embeddings';
+export type TestMode = 'chat' | 'stream' | 'embeddings' | 'tools';
 
 export interface ModelTestResult {
   id: number;
@@ -47,6 +47,17 @@ export interface TestOptions {
 }
 
 const DEFAULT_PROMPT = 'Reply with the single word: OK';
+
+/** Tool used by the tool-calling test: a real two-step loop (tool call → tool result → answer). */
+export const TEST_TOOL = {
+  type: 'function',
+  function: {
+    name: 'get_current_time',
+    description: 'Returns the current UTC time. Always call this tool when asked for the time.',
+    parameters: { type: 'object', properties: { timezone: { type: 'string', description: 'IANA timezone, e.g. UTC' } }, required: ['timezone'] }
+  }
+};
+const TOOL_PROMPT = 'What is the current time in UTC? You must call the get_current_time tool with timezone "UTC", then answer in one short sentence.';
 
 /** Remove secrets (including the key that was used) and cap the size of an upstream error body. */
 export function sanitizeError(text: string, secret?: string): string {
@@ -132,9 +143,11 @@ export class ModelTestService {
       return fail('Stored provider key cannot be decrypted (secret key changed?)', null, key?.id ?? null);
     }
 
-    const prompt = (opts.prompt ?? '').trim() || DEFAULT_PROMPT;
+    const prompt = (opts.prompt ?? '').trim() || (mode === 'tools' ? TOOL_PROMPT : DEFAULT_PROMPT);
     const greq: GatewayRequest =
-      endpoint === 'embeddings'
+      mode === 'tools'
+        ? { endpoint, model: model.upstreamId, stream: false, json: { model: model.upstreamId, messages: [{ role: 'user', content: prompt }], tools: [TEST_TOOL], tool_choice: 'auto', max_tokens: Math.max(opts.maxTokens ?? 0, 256) } }
+        : endpoint === 'embeddings'
         ? { endpoint, model: model.upstreamId, stream: false, json: { model: model.upstreamId, input: prompt } }
         : {
             endpoint,
@@ -241,6 +254,45 @@ export class ModelTestService {
         output = content || (tools ? '[tool_calls]' : reasoning ? `[reasoning] ${reasoning}` : '');
         if (!out?.choices?.length) invalidReason = 'Response has no choices';
         else if (!valid) invalidReason = `Empty message (finish_reason: ${out.choices[0]?.finish_reason ?? '?'})`;
+      }
+      if (mode === 'tools') {
+        const msg = out?.choices?.[0]?.message;
+        const call = Array.isArray(msg?.tool_calls) ? msg.tool_calls.find((c: any) => c?.function?.name === TEST_TOOL.function.name) : null;
+        if (!call) {
+          return this.save({
+            ...base, providerKeyId: key?.id ?? null, success: true, valid: false, httpStatus: res.status, latencyMs: latency, ttfbMs: ttfb, responseModel: out?.model ?? null,
+            promptTokens: usage?.promptTokens ?? null, completionTokens: usage?.completionTokens ?? null, output: output.slice(0, 500),
+            error: `The model did not call the tool (finish_reason: ${out?.choices?.[0]?.finish_reason ?? '?'}) — tool calling is not supported or not enabled for this model/provider`
+          });
+        }
+        // step 2: send the tool result back and require a final answer
+        const toolResult = JSON.stringify({ utc: new Date(started).toISOString() });
+        const greq2: GatewayRequest = {
+          endpoint: 'chat', model: model.upstreamId, stream: false,
+          json: { ...greq.json, messages: [...(greq.json!.messages as any[]), { role: 'assistant', content: typeof msg.content === 'string' ? msg.content : null, tool_calls: msg.tool_calls }, ...msg.tool_calls.map((c: any) => ({ role: 'tool', tool_call_id: c.id, content: c.id === call.id ? toolResult : '{}' }))] }
+        };
+        const res2 = await this.http.send(adapter.buildRequest(ctx, greq2), { headersTimeoutMs: timeout, bodyTimeoutMs: Math.min(rs.streamIdleTimeoutMs, 60_000), signal: controller.signal });
+        const text2 = await readText(res2.body, 4 * 1024 * 1024);
+        const latency2 = Date.now() - started;
+        const step1 = `tool_call ${call.function.name}(${String(call.function.arguments).slice(0, 120)})`;
+        if (res2.status < 200 || res2.status >= 300) {
+          return fail(sanitizeError(`Step 2 (tool result) HTTP ${res2.status}: ${upstreamErrorMessage(text2)} — step 1 OK: ${step1}`, apiKey), res2.status, key?.id ?? null, latency2);
+        }
+        let out2: any;
+        try {
+          out2 = adapter.transformResponse(ctx, greq2, JSON.parse(text2));
+        } catch (e) {
+          return fail(sanitizeError(`Step 2 response could not be parsed: ${(e as Error).message}`, apiKey), res2.status, key?.id ?? null, latency2);
+        }
+        const m2 = out2?.choices?.[0]?.message;
+        const final = typeof m2?.content === 'string' ? m2.content : '';
+        const ok2 = final.trim().length > 0;
+        const u2 = adapter.extractUsage(out2);
+        return this.save({
+          ...base, providerKeyId: key?.id ?? null, success: true, valid: ok2, httpStatus: res2.status, latencyMs: latency2, ttfbMs: ttfb, responseModel: out2?.model ?? out?.model ?? null,
+          promptTokens: (usage?.promptTokens ?? 0) + (u2?.promptTokens ?? 0) || null, completionTokens: (usage?.completionTokens ?? 0) + (u2?.completionTokens ?? 0) || null,
+          output: `${step1} → ${final}`.slice(0, 500), error: ok2 ? null : `Step 2 returned no text after the tool result (finish_reason: ${out2?.choices?.[0]?.finish_reason ?? '?'})`
+        });
       }
       return this.save({
         ...base, providerKeyId: key?.id ?? null, success: true, valid, httpStatus: res.status, latencyMs: latency, ttfbMs: ttfb,

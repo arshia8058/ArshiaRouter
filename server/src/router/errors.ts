@@ -111,3 +111,81 @@ export function openAIError(status: number, message: string, code: string | null
     (status === 401 ? 'authentication_error' : status === 403 ? 'permission_error' : status === 404 ? 'not_found_error' : status === 429 ? 'rate_limit_error' : status >= 500 ? 'api_error' : 'invalid_request_error');
   return { error: { message, type: t, code, param: null } };
 }
+
+// ---------- diagnostics for provider tests (panel + admin API) ----------
+export type FailureCategory =
+  | 'auth'
+  | 'model_not_found'
+  | 'base_url'
+  | 'protocol_mismatch'
+  | 'dns'
+  | 'connection_refused'
+  | 'timeout'
+  | 'tls'
+  | 'ssrf_blocked'
+  | 'rate_limit'
+  | 'quota'
+  | 'provider_down'
+  | 'bad_request'
+  | 'unsupported'
+  | 'unknown';
+
+export const FAILURE_HINTS: Record<FailureCategory, string> = {
+  auth: 'کلید API نامعتبر، منقضی یا بدون دسترسی است (۴۰۱/۴۰۳). کلید یا روش ارسال آن (Bearer / هدر / Query) را بررسی کنید.',
+  model_not_found: 'Provider در دسترس است اما این مدل را نمی‌شناسد یا کلید به آن دسترسی ندارد. شناسهٔ مدل را دقیقاً مثل مستندات Provider وارد کنید.',
+  base_url: 'آدرس پیدا نشد (۴۰۴ روی مسیر API یا پاسخ HTML). Base URL را بررسی کنید؛ معمولاً /v1 (یا /v1beta برای Gemini) جا افتاده یا اضافه است.',
+  protocol_mismatch: 'سرور پاسخ داد اما با فرمت این پروتکل نمی‌خواند. پروتکل (OpenAI / Anthropic / Gemini / Custom) را درست انتخاب کنید.',
+  dns: 'نام دامنهٔ Base URL پیدا نشد (DNS). آدرس را بررسی کنید.',
+  connection_refused: 'اتصال رد شد؛ سرویس روی این آدرس/پورت اجرا نمی‌شود.',
+  timeout: 'Provider در زمان مجاز پاسخ نداد (Timeout). شبکه یا Timeout اختصاصی Provider را بررسی کنید.',
+  tls: 'خطای TLS/گواهی هنگام اتصال HTTPS.',
+  ssrf_blocked: 'آدرس داخلی/محلی است و مسدود شد. برای Ollama و سرویس‌های LAN «اجازهٔ آدرس محلی» را در تنظیمات فعال کنید.',
+  rate_limit: 'محدودیت تعداد درخواست Provider (۴۲۹). کمی بعد دوباره امتحان کنید.',
+  quota: 'اعتبار یا سهمیهٔ حساب Provider تمام شده است.',
+  provider_down: 'Provider خطای سمت سرور داد یا در دسترس نیست (۵xx).',
+  bad_request: 'Provider درخواست را نامعتبر دانست (۴۰۰). پیام خطای Provider را ببینید.',
+  unsupported: 'این قابلیت برای این مدل/Provider پشتیبانی نمی‌شود.',
+  unknown: 'خطای نامشخص؛ پیام خطای Provider را ببینید.'
+};
+
+/**
+ * Turn a failed provider test into a category the user can act on:
+ * bad key vs. wrong base URL vs. wrong protocol vs. provider down vs. unknown model.
+ */
+export function diagnoseFailure(input: { status: number | null; message: string; stage: 'models' | 'chat'; contentType?: string }): FailureCategory {
+  const { status, stage } = input;
+  const msg = input.message ?? '';
+  if (status == null) {
+    if (/ESSRF|SSRF|private address/i.test(msg)) return 'ssrf_blocked';
+    if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) return 'dns';
+    if (/ECONNREFUSED/i.test(msg)) return 'connection_refused';
+    if (/timeout|ETIMEDOUT|UND_ERR_(HEADERS|BODY|CONNECT)_TIMEOUT/i.test(msg)) return 'timeout';
+    if (/CERT|TLS|SSL|self[- ]signed/i.test(msg)) return 'tls';
+    if (/not valid JSON|JSON معتبر|text\/html|<html|<!doctype/i.test(msg)) return 'protocol_mismatch';
+    if (/ECONNRESET|socket|UND_ERR/i.test(msg)) return 'provider_down';
+    if (/did not call the tool|not support/i.test(msg)) return 'unsupported';
+    return 'unknown';
+  }
+  if (status >= 200 && status < 300) {
+    if (/html/i.test(input.contentType ?? '') || /<html|<!doctype/i.test(msg)) return 'base_url';
+    if (/did not call the tool|not support/i.test(msg)) return 'unsupported';
+    return 'protocol_mismatch';
+  }
+  if (status === 401 || status === 403) return 'auth';
+  if (status === 400 && /API_KEY_INVALID|API key not valid|API key expired|invalid[_ ]api[_ ]key|incorrect api key|invalid x-api-key|authentication/i.test(msg)) return 'auth';
+  if (status === 402) return 'quota';
+  if (status === 429) return QUOTA_RE.test(msg) && !retryHintMs(msg) ? 'quota' : 'rate_limit';
+  if (status === 404) {
+    if (/<html|<!doctype/i.test(msg)) return 'base_url';
+    if (stage === 'chat' && /model|not[_ ]found_error|does not exist|is not found|unknown model|no such model|not supported for generateContent/i.test(msg)) return 'model_not_found';
+    return 'base_url';
+  }
+  if (status === 405 || status === 415 || status === 501) return 'protocol_mismatch';
+  if (status === 400 || status === 422) {
+    if (/model/i.test(msg) && /(not found|does not exist|invalid model|unknown|not available|not supported)/i.test(msg)) return 'model_not_found';
+    if (/(messages|contents|max_tokens|prompt).*(required|missing)|unknown name|Cannot find field|unrecognized request argument/i.test(msg)) return 'protocol_mismatch';
+    return 'bad_request';
+  }
+  if (status >= 500 || status === 408) return 'provider_down';
+  return 'unknown';
+}

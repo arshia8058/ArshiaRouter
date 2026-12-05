@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.3"))
+SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.4"))
 PAGES = ["dashboard", "providers", "models", "combos", "testing", "keys", "analytics", "logs", "settings"]
 USER, PASS = "admin", "Ui-Check-Pass-123!"
 GH_TOKEN = "github_pat_UI_CHECK_0000000000"
@@ -186,6 +186,22 @@ def main():
                     print(f"{tag:13} custom-tab{i + 1} overflow={overflow:<4} console_errors={len(errors)} {status}")
                     if errors or overflow > 0:
                         failures.append((tag, f"custom-tab{i + 1}", overflow, list(errors)))
+                page.keyboard.press("Escape")
+                # full provider diagnostics dialog (real requests to the mock; its tool test fails → classified)
+                card = page.locator("section.card", has_text="mock-openai").first
+                card.get_by_role("button", name="تست کامل").first.click()
+                page.get_by_role("button", name="اجرای تست‌ها").click()
+                page.wait_for_timeout(2500)
+                overflow = page.evaluate("() => Math.max(document.documentElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('[role=dialog]')].map(d => d.scrollWidth - d.clientWidth))")
+                page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-provider-diagnose.png"))
+                assert page.get_by_text("Streaming").count() > 0, "diagnose results missing"
+                print(f"{tag:13} diagnose   overflow={overflow:<4} console_errors={len(errors)} {'ok' if not errors and overflow <= 0 else 'FAIL'}")
+                if errors or overflow > 0:
+                    failures.append((tag, "diagnose", overflow, list(errors)))
+                page.keyboard.press("Escape")
+                card = page.locator("section.card", has_text="سرویس سفارشی من").first
+                card.get_by_role("button", name="ویرایش").first.click()
+                page.wait_for_timeout(400)
                 page.get_by_role("button", name="پیام تست").click()
                 page.wait_for_timeout(1500)
                 page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-custom-provider-test-message.png"))

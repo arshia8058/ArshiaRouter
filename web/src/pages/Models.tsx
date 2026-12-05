@@ -206,7 +206,11 @@ function ModelsTab() {
                       <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
                         {m.displayName && <span className="ltr">«{m.displayName}»</span>}
                         <Badge>{m.source === 'auto' ? 'خودکار' : 'دستی'}</Badge>
-                        {!m.providerEnabled && <Badge tone="warn">Provider غیرفعال</Badge>}
+                        {m.enabled && m.providerEnabled ? (
+                          <span title="در /v1/models و /models دیده می‌شود و از طریق API قابل اجراست"><Badge tone="ok">قابل اجرا در API</Badge></span>
+                        ) : (
+                          <span title="فقط در فهرست پنل؛ کلاینت‌ها (مثل Hermes) آن را نمی‌بینند و درخواست به آن مسیریابی نمی‌شود"><Badge tone="warn">{!m.providerEnabled ? 'Provider غیرفعال — فقط فهرست' : 'غیرفعال — فقط فهرست'}</Badge></span>
+                        )}
                       </div>
                     </td>
                     <td title={m.testError ?? undefined}>

@@ -53,9 +53,55 @@ interface ProviderView {
   modelCount: number;
   status: string;
   keylessCircuit: { state: string } | null;
-  lastProbe: { ok: boolean; error: string | null; at: number; latencyMs: number } | null;
+  lastProbe: { ok: boolean; error: string | null; at: number; latencyMs: number; hint?: string | null } | null;
+  lastTest: DiagSummary | null;
   rpmUsed: number;
 }
+
+interface DiagResult {
+  check: 'connection' | 'chat' | 'stream' | 'tools';
+  ok: boolean;
+  skipped?: boolean;
+  status: number | null;
+  latencyMs: number;
+  ttfbMs?: number | null;
+  error: string | null;
+  category: string | null;
+  hint: string | null;
+  output: string | null;
+  models?: string[];
+}
+interface DiagSummary {
+  at: number;
+  model: string | null;
+  ok: boolean;
+  results: DiagResult[];
+}
+
+const CHECK_LABEL: Record<DiagResult['check'], string> = {
+  connection: 'اتصال و دریافت مدل‌ها',
+  chat: 'پیام واقعی (Chat)',
+  stream: 'Streaming',
+  tools: 'Tool Calling (فراخوانی ابزار ← نتیجه ← پاسخ)'
+};
+
+const CATEGORY_LABEL: Record<string, string> = {
+  auth: 'کلید نامعتبر / بدون دسترسی',
+  model_not_found: 'مدل پیدا نشد',
+  base_url: 'Base URL اشتباه',
+  protocol_mismatch: 'پروتکل نامتناسب',
+  dns: 'دامنه پیدا نشد',
+  connection_refused: 'سرویس در دسترس نیست',
+  timeout: 'Timeout',
+  tls: 'خطای TLS',
+  ssrf_blocked: 'آدرس محلی مسدود است',
+  rate_limit: 'محدودیت نرخ',
+  quota: 'اعتبار تمام شده',
+  provider_down: 'خطای سرور Provider',
+  bad_request: 'درخواست نامعتبر',
+  unsupported: 'پشتیبانی نمی‌شود',
+  unknown: 'خطای نامشخص'
+};
 
 const CIRCUIT_LABEL: Record<string, { label: string; tone: 'ok' | 'bad' | 'warn' }> = {
   closed: { label: 'سالم', tone: 'ok' },
@@ -69,6 +115,7 @@ export function ProvidersPage() {
   const [editing, setEditing] = useState<ProviderView | 'new' | null>(null);
   const [keyModal, setKeyModal] = useState<{ provider: ProviderView; key?: KeyView } | null>(null);
   const [errorsFor, setErrorsFor] = useState<ProviderView | null>(null);
+  const [diagFor, setDiagFor] = useState<ProviderView | null>(null);
 
   return (
     <>
@@ -92,18 +139,19 @@ export function ProvidersPage() {
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {data?.map((p) => (
-            <ProviderCard key={p.id} p={p} adapters={meta.data?.adapters ?? []} reload={reload} onEdit={() => setEditing(p)} onAddKey={() => setKeyModal({ provider: p })} onEditKey={(k) => setKeyModal({ provider: p, key: k })} onErrors={() => setErrorsFor(p)} />
+            <ProviderCard key={p.id} p={p} adapters={meta.data?.adapters ?? []} reload={reload} onEdit={() => setEditing(p)} onAddKey={() => setKeyModal({ provider: p })} onEditKey={(k) => setKeyModal({ provider: p, key: k })} onErrors={() => setErrorsFor(p)} onDiagnose={() => setDiagFor(p)} />
           ))}
         </div>
       )}
       {editing && <ProviderModal provider={editing === 'new' ? null : editing} meta={meta.data} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
       {keyModal && <KeyModal provider={keyModal.provider} keyItem={keyModal.key} onClose={() => setKeyModal(null)} onSaved={() => { setKeyModal(null); reload(); }} />}
       {errorsFor && <ErrorsModal provider={errorsFor} onClose={() => setErrorsFor(null)} />}
+      {diagFor && <DiagnoseModal provider={diagFor} onClose={() => setDiagFor(null)} onDone={reload} />}
     </>
   );
 }
 
-function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErrors }: { p: ProviderView; adapters: any[]; reload: () => void; onEdit: () => void; onAddKey: () => void; onEditKey: (k: KeyView) => void; onErrors: () => void }) {
+function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErrors, onDiagnose }: { p: ProviderView; adapters: any[]; reload: () => void; onEdit: () => void; onAddKey: () => void; onEditKey: (k: KeyView) => void; onErrors: () => void; onDiagnose: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
@@ -111,6 +159,7 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
   const adapter = adapters.find((a) => a.id === p.adapter);
 
   const run = async (name: string, fn: () => Promise<void>) => {
+    if (busy) return; // one action at a time (no duplicate requests)
     setBusy(name);
     try {
       await fn();
@@ -144,6 +193,12 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
               آخرین بررسی: {p.lastProbe.ok ? `موفق (${ms(p.lastProbe.latencyMs)})` : p.lastProbe.error} · {ago(p.lastProbe.at)}
             </div>
           )}
+          {p.lastTest && (
+            <button type="button" onClick={onDiagnose} className={cx('mt-1 block text-right text-[11px] underline-offset-2 hover:underline', p.lastTest.ok ? 'text-ok' : 'text-bad')}>
+              آخرین تست کامل: {fa(p.lastTest.results.filter((r) => r.ok).length)}/{fa(p.lastTest.results.length)} موفق
+              {p.lastTest.results.filter((r) => !r.ok && r.category).slice(0, 1).map((r) => ` · ${CATEGORY_LABEL[r.category!] ?? r.category}`)} · {ago(p.lastTest.at)}
+            </button>
+          )}
         </div>
         <Toggle
           checked={p.enabled}
@@ -155,7 +210,8 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
         <Button size="sm" icon="bolt" loading={busy === 'test'} onClick={() => run('test', async () => {
           const r = await post(`/api/admin/providers/${p.id}/test`, {});
           const okCount = r.results.filter((x: any) => x.ok).length;
-          toast(okCount === r.results.length ? `اتصال موفق (${fa(okCount)}/${fa(r.results.length)})` : `اتصال ناموفق: ${r.results.find((x: any) => !x.ok)?.error ?? ''}`, okCount === r.results.length ? 'ok' : 'bad');
+          const bad = r.results.find((x: any) => !x.ok);
+          toast(okCount === r.results.length ? `اتصال موفق (${fa(okCount)}/${fa(r.results.length)})` : `اتصال ناموفق${bad?.category ? ` [${CATEGORY_LABEL[bad.category] ?? bad.category}]` : ''}: ${bad?.error ?? ''}`, okCount === r.results.length ? 'ok' : 'bad');
           reload();
         })}>تست اتصال</Button>
         <Button size="sm" icon="sync" loading={busy === 'sync'} onClick={() => run('sync', async () => {
@@ -163,6 +219,7 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
           toast(`${fa(r.added)} مدل جدید اضافه شد (از ${fa(r.total)})`);
           reload();
         })}>دریافت مدل‌ها</Button>
+        <Button size="sm" icon="flask" onClick={onDiagnose}>تست کامل</Button>
         <Button size="sm" icon="edit" onClick={onEdit}>ویرایش</Button>
         <Button size="sm" icon="alert" variant="ghost" onClick={onErrors}>خطاهای اخیر</Button>
         <Button size="sm" icon="refresh" variant="ghost" loading={busy === 'reset'} onClick={() => run('reset', async () => { await post(`/api/admin/providers/${p.id}/reset-circuit`); toast('وضعیت سلامت بازنشانی شد'); reload(); })}>بازنشانی سلامت</Button>
@@ -359,7 +416,7 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
         options: buildOptions(),
         providerId: provider?.id
       });
-      setTest(r.ok ? { ok: true, text: `اتصال موفق · ${r.modelCount ? `${fa(r.modelCount)} مدل` : 'درخواست واقعی پاسخ داد'} · ${ms(r.latencyMs)}` } : { ok: false, text: r.error ?? 'ناموفق' });
+      setTest(r.ok ? { ok: true, text: `اتصال موفق · ${r.modelCount ? `${fa(r.modelCount)} مدل` : 'درخواست واقعی پاسخ داد'} · ${ms(r.latencyMs)}` } : { ok: false, text: `${r.category ? `[${CATEGORY_LABEL[r.category] ?? r.category}] ` : ''}${r.error ?? 'ناموفق'}${r.hint ? ` — ${r.hint}` : ''}` });
     } catch (e) {
       setTest({ ok: false, text: (e as Error).message });
     } finally {
@@ -574,7 +631,7 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="text-[11px] text-muted sm:col-span-2">مسیرها نسبت به Base URL هستند (مثل <span className="ltr inline-block">/v2/chat</span>). خالی = مسیر پیش‌فرض پروتکل. <span className="ltr inline-block">{'{{model}}'}</span> با شناسهٔ مدل جایگزین می‌شود.</div>
           <Field label="مسیر Chat">
-            <Input className="ltr" value={form.pathChat} onChange={(e) => set('pathChat', e.target.value)} placeholder={form.adapter === 'anthropic' ? '/messages' : '/chat/completions'} />
+            <Input className="ltr" value={form.pathChat} onChange={(e) => set('pathChat', e.target.value)} placeholder={form.adapter === 'anthropic' ? '/messages' : form.adapter === 'gemini' ? '/models/{{model}}:generateContent' : '/chat/completions'} />
           </Field>
           <Field label="مسیر لیست مدل‌ها" hint={isCustom ? 'خالی = دریافت خودکار غیرفعال (تست اتصال با پیام واقعی)' : undefined}>
             <Input className="ltr" value={form.pathModels} onChange={(e) => set('pathModels', e.target.value)} placeholder="/models" />
@@ -692,6 +749,82 @@ function ErrorsModal({ provider, onClose }: { provider: ProviderView; onClose: (
             </li>
           ))}
         </ul>
+      )}
+    </Modal>
+  );
+}
+
+function DiagnoseModal({ provider, onClose, onDone }: { provider: ProviderView; onClose: () => void; onDone: () => void }) {
+  const models = useApi<any[]>('/api/admin/models');
+  const own = (models.data ?? []).filter((m) => m.providerId === provider.id);
+  const [model, setModel] = useState(provider.options.defaultModel ?? provider.lastTest?.model ?? '');
+  const [checks, setChecks] = useState<Record<DiagResult['check'], boolean>>({ connection: true, chat: true, stream: true, tools: true });
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<DiagSummary | null>(provider.lastTest);
+  const [err, setErr] = useState<string | null>(null);
+  const runTests = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const list = (Object.keys(checks) as Array<DiagResult['check']>).filter((k) => checks[k]);
+      const r = await post<DiagSummary>(`/api/admin/providers/${provider.id}/diagnose`, { model: model.trim() || undefined, checks: list });
+      setRes(r);
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open wide onClose={onClose} title={`تست کامل — ${provider.name}`} footer={<><Button variant="primary" icon="play" loading={busy} onClick={runTests} disabled={!Object.values(checks).some(Boolean)}>اجرای تست‌ها</Button><Button variant="ghost" onClick={onClose}>بستن</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="مدل برای تست" hint="خالی = مدل پیش‌فرض Provider یا اولین مدل چت. هر شناسه‌ای (حتی ثبت‌نشده) قابل تست است.">
+          <Input className="ltr" list="diag-models" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model-id" />
+          <datalist id="diag-models">{own.map((m) => <option key={m.id} value={m.upstreamId} />)}</datalist>
+        </Field>
+        <div>
+          <span className="label">تست‌ها</span>
+          <div className="grid gap-1.5">
+            {(Object.keys(CHECK_LABEL) as Array<DiagResult['check']>).map((k) => (
+              <label key={k} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={checks[k]} onChange={(e) => setChecks((c) => ({ ...c, [k]: e.target.checked }))} />
+                {CHECK_LABEL[k]}
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="mt-3 text-[11px] text-muted">همهٔ تست‌ها درخواست واقعی به Provider می‌فرستند (بدون Fallback) و نتیجه ذخیره می‌شود.</p>
+      {err && <div className="mt-3 break-words rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-xs text-bad">{err}</div>}
+      {busy && <div className="mt-3 flex items-center gap-2 text-xs text-muted"><Loading /></div>}
+      {res && !busy && (
+        <div className="mt-4">
+          <div className="mb-2 text-xs text-muted">
+            {res.model ? <>مدل: <span className="ltr font-medium text-fg">{res.model}</span> · </> : null}{dateTime(res.at)}
+          </div>
+          <ul className="space-y-2">
+            {res.results.map((r) => (
+              <li key={r.check} className={cx('rounded-lg border px-3 py-2 text-xs', r.ok ? 'border-ok/30 bg-ok/5' : r.skipped ? 'border-line bg-panel2' : 'border-bad/30 bg-bad/5')}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-medium">
+                    <StatusDot tone={r.ok ? 'ok' : r.skipped ? 'muted' : 'bad'} />
+                    {CHECK_LABEL[r.check]}
+                  </span>
+                  <span className="flex items-center gap-2 text-muted">
+                    {r.status != null && <Badge tone={r.ok ? 'ok' : 'bad'}>HTTP {fa(r.status)}</Badge>}
+                    {r.latencyMs > 0 && <span className="num">{ms(r.latencyMs)}</span>}
+                    {r.category && <Badge tone="warn">{CATEGORY_LABEL[r.category] ?? r.category}</Badge>}
+                  </span>
+                </div>
+                {r.output && <div className="ltr mt-1 break-words text-muted">{r.output}</div>}
+                {r.error && <div className="ltr mt-1 break-words text-bad">{r.error}</div>}
+                {r.hint && <div className="mt-1 text-warn">{r.hint}</div>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </Modal>
   );

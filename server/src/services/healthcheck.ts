@@ -6,7 +6,8 @@ import type { RouterEngine } from '../router/engine.js';
 import type { LogService } from './logging.js';
 import { getAdapter } from '../adapters/registry.js';
 import type { Provider, ProviderKey } from '../types.js';
-import { classifyHttpError, classifyNetworkError } from '../router/errors.js';
+import { classifyHttpError, classifyNetworkError, diagnoseFailure, FAILURE_HINTS } from '../router/errors.js';
+import type { FailureCategory } from '../router/errors.js';
 import type { GatewayRequest, ProviderAdapter, RemoteModel } from '../adapters/types.js';
 import { circuitIdFor } from '../router/planner.js';
 
@@ -17,6 +18,15 @@ export interface ProbeResult {
   models: RemoteModel[];
   error: string | null;
   at: number;
+  /** Why it failed, for the panel: auth / base_url / protocol_mismatch / dns / … (null when ok). */
+  category?: FailureCategory | null;
+  hint?: string | null;
+}
+
+function withDiagnosis(r: ProbeResult, stage: 'models' | 'chat', contentType?: string): ProbeResult {
+  if (r.ok) return { ...r, category: null, hint: null };
+  const category = diagnoseFailure({ status: r.status, message: r.error ?? '', stage, contentType });
+  return { ...r, category, hint: FAILURE_HINTS[category] };
 }
 
 /** Active health monitoring + connection tests + model discovery. */
@@ -34,6 +44,13 @@ export class HealthChecker {
   ) {}
 
   async probe(provider: Provider, key: ProviderKey | null, apiKeyOverride?: string): Promise<ProbeResult> {
+    const adapter = getAdapter(provider.adapter);
+    const chatOnly = !!adapter?.canListModels && !adapter.canListModels(provider);
+    const r = await this.probeRaw(provider, key, apiKeyOverride);
+    return withDiagnosis(r, chatOnly ? 'chat' : 'models', (r as any).contentType);
+  }
+
+  private async probeRaw(provider: Provider, key: ProviderKey | null, apiKeyOverride?: string): Promise<ProbeResult & { contentType?: string }> {
     const adapter = getAdapter(provider.adapter);
     const at = Date.now();
     if (!adapter) return { ok: false, status: null, latencyMs: 0, models: [], error: `Unknown adapter ${provider.adapter}`, at };
@@ -56,13 +73,19 @@ export class HealthChecker {
         const err = classifyHttpError(res.status, text, res.headers);
         return { ok: false, status: res.status, latencyMs, models: [], error: `${err.kind}: ${err.message}`, at };
       }
+      const contentType = String(res.headers['content-type'] ?? '');
       let json: any = null;
       try {
         json = JSON.parse(text);
       } catch {
-        return { ok: false, status: res.status, latencyMs, models: [], error: 'پاسخ JSON معتبر نیست', at };
+        return { ok: false, status: res.status, latencyMs, models: [], error: `پاسخ لیست مدل‌ها JSON نیست (content-type: ${contentType || 'نامشخص'}): ${text.replace(/\s+/g, ' ').slice(0, 120)}`, at, contentType };
       }
-      return { ok: true, status: res.status, latencyMs, models: adapter.parseListModels(json, provider), error: null, at };
+      const models = adapter.parseListModels(json, provider);
+      const recognised = Array.isArray(json) || Array.isArray(json?.data) || Array.isArray(json?.models) || provider.adapter === 'custom-http';
+      if (!models.length && !recognised) {
+        return { ok: false, status: res.status, latencyMs, models: [], error: `پاسخ JSON است اما لیست مدل این پروتکل نیست: ${text.replace(/\s+/g, ' ').slice(0, 160)}`, at, contentType };
+      }
+      return { ok: true, status: res.status, latencyMs, models, error: null, at };
     } catch (e) {
       const err = classifyNetworkError(e);
       return { ok: false, status: null, latencyMs: Date.now() - t0, models: [], error: err.message, at };

@@ -15,6 +15,7 @@ import { circuitIdFor, healthIdFor } from '../router/planner.js';
 import type { Provider, ProviderKey } from '../types.js';
 import { COMBO_FAILOVER } from '../types.js';
 import { sanitizeError } from '../services/modeltest.js';
+import { diagnoseFailure, FAILURE_HINTS } from '../router/errors.js';
 import type { GatewayRequest } from '../adapters/types.js';
 import { schemaVersion } from '../db/database.js';
 
@@ -148,7 +149,7 @@ const apiKeySchema = z.object({
   rpmLimit: z.number().int().min(0).max(1_000_000).optional(),
   dailyRequestLimit: z.number().int().min(0).max(100_000_000).optional(),
   tokenLimit: z.number().int().min(0).max(1e13).optional(),
-  allowedModels: z.array(z.string().trim().min(1).max(300)).max(500).optional()
+  allowedModels: z.array(z.string().trim().min(1).max(512)).max(500).optional()
 });
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
@@ -246,6 +247,15 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     return 'healthy';
   };
 
+  const lastTestOf = (id: number) => {
+    try {
+      const raw = settings.getState(`provider-test:${id}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
   const providerView = (p: Provider) => {
     const keys = store.listKeys(p.id).map((k) => keyView(k, p));
     const modelCount = (ctx.db.prepare('SELECT COUNT(*) c FROM models WHERE provider_id = ?').get(p.id) as { c: number }).c;
@@ -270,6 +280,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       status: providerStatus(p, keys),
       keylessCircuit: keys.length === 0 ? engine.circuits.snapshot(circuitIdFor(p, null)) : null,
       lastProbe: keyless,
+      lastTest: lastTestOf(p.id),
       rpmUsed: Math.round(engine.limiter.count(`p${p.id}`))
     };
   };
@@ -399,7 +410,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         headers: mergeHeaders(body.headers ?? {}, existing?.headers ?? {}), options: checkOptions(body.adapter, body.options), createdAt: 0, updatedAt: 0
       };
       const r = await healthChecker.probe(draft, null, apiKey);
-      return { ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, modelCount: r.models.length, models: r.models.slice(0, 50).map((m) => m.id) };
+      return { ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, category: r.category ?? null, hint: r.hint ?? null, modelCount: r.models.length, models: r.models.slice(0, 50).map((m) => m.id) };
     });
 
     scope.post('/api/admin/providers/:id/test', async (req) => {
@@ -415,7 +426,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         healthChecker.lastProbe.set(cid, r);
         if (r.ok && engine.circuits.state(cid) !== 'closed') engine.circuits.reset(cid);
         if (!r.ok && k) store.recordKeyOutcome(k.id, false, `test: ${r.error}`);
-        results.push({ keyId: k?.id ?? null, label: k?.label ?? null, ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, modelCount: r.models.length });
+        results.push({ keyId: k?.id ?? null, label: k?.label ?? null, ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, category: r.category ?? null, hint: r.hint ?? null, modelCount: r.models.length });
       }
       logs.event(results.every((r) => r.ok) ? 'info' : 'warn', 'admin', `Connection test for "${p.name}": ${results.filter((r) => r.ok).length}/${results.length} OK`);
       return { ok: results.some((r) => r.ok), results };
@@ -428,6 +439,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const keys = store.listKeys(p.id).filter((k) => k.enabled);
       const pool: Array<ProviderKey | null> = keys.length ? keys : [null];
       let lastError = 'هیچ کلید فعالی وجود ندارد';
+      let lastHint = '';
       for (const k of pool) {
         const r = await healthChecker.probe(p, k);
         if (r.ok) {
@@ -441,8 +453,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
           return { ok: true, ...res, missing: opts.pruneMissing ? 0 : missing.length, removed };
         }
         lastError = r.error ?? 'خطا';
+        lastHint = r.hint ?? '';
       }
-      throw new HttpError(502, `دریافت مدل‌ها ناموفق بود: ${lastError}`);
+      throw new HttpError(502, `دریافت مدل‌ها ناموفق بود: ${lastError}${lastHint ? ` — ${lastHint}` : ''}`);
     });
 
     // Real test message through a provider (default model, a registered model or any upstream id).
@@ -453,7 +466,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         z.object({
           model: z.string().trim().max(300).optional(),
           prompt: z.string().max(2000).optional(),
-          mode: z.enum(['chat', 'stream']).optional(),
+          mode: z.enum(['chat', 'stream', 'tools']).optional(),
           maxTokens: z.number().int().min(1).max(4096).optional()
         }).default({}),
         req.body ?? {}
@@ -466,6 +479,61 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         priceInput: null, priceOutput: null, contextLength: null, fallbackModel: null, source: 'manual', createdAt: 0, updatedAt: 0
       } as Model;
       return ctx.modelTests.testModel(model, { mode: body.mode ?? 'chat', prompt: body.prompt, maxTokens: body.maxTokens ?? 32 });
+    });
+
+    // Full diagnostic: connection + model list, real chat, real streaming, real tool-calling loop.
+    // Every failure is classified (auth / base_url / protocol_mismatch / model_not_found / down …)
+    // and the summary is persisted so the panel shows the last test status after a reload/restart.
+    const diagnosing = new Set<number>();
+    scope.post('/api/admin/providers/:id/diagnose', async (req) => {
+      const p = store.getProvider(idParam(req));
+      if (!p) throw new HttpError(404, 'Provider یافت نشد');
+      const body = parseBody(
+        z.object({
+          model: z.string().trim().max(300).optional(),
+          checks: z.array(z.enum(['connection', 'chat', 'stream', 'tools'])).min(1).max(4).optional(),
+          keyId: z.number().int().positive().optional()
+        }).default({}),
+        req.body ?? {}
+      );
+      if (diagnosing.has(p.id)) throw new HttpError(409, 'تست این Provider در حال اجراست');
+      diagnosing.add(p.id);
+      try {
+        const checks = body.checks ?? ['connection', 'chat', 'stream', 'tools'];
+        const key = body.keyId ? store.listKeys(p.id).find((k) => k.id === body.keyId) ?? null : store.listKeys(p.id).filter((k) => k.enabled).sort((a, b) => a.priority - b.priority || a.id - b.id)[0] ?? null;
+        const results: any[] = [];
+        let models: string[] = [];
+        if (checks.includes('connection')) {
+          const r = await healthChecker.probe(p, key);
+          healthChecker.lastProbe.set(circuitIdFor(p, key), r);
+          models = r.models.map((m) => m.id);
+          results.push({ check: 'connection', ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, category: r.category ?? null, hint: r.hint ?? null, output: r.ok ? `${r.models.length} مدل` : null, models: models.slice(0, 20) });
+        }
+        const chatModels = store.listModels().filter((m) => m.providerId === p.id && m.enabled && (m.category === 'chat' || !m.category));
+        const upstreamId = body.model || p.options?.defaultModel || chatModels[0]?.upstreamId || models[0];
+        for (const mode of ['chat', 'stream', 'tools'] as const) {
+          if (!checks.includes(mode)) continue;
+          if (!upstreamId) {
+            results.push({ check: mode, ok: false, skipped: true, status: null, latencyMs: 0, error: 'مدلی برای تست مشخص نیست (مدل پیش‌فرض یا مدل دستی تعریف کنید)', category: null, hint: null, output: null });
+            continue;
+          }
+          const registered = store.listModels().find((m) => m.providerId === p.id && m.upstreamId === upstreamId);
+          const model: Model = registered ?? ({
+            id: 0, providerId: p.id, upstreamId, displayName: null, category: 'chat', enabled: true, priority: 100, weight: 1, caps: {},
+            priceInput: null, priceOutput: null, contextLength: null, fallbackModel: null, source: 'manual', createdAt: 0, updatedAt: 0
+          } as Model);
+          const r = await ctx.modelTests.testModel(model, { mode, keyId: key?.id, maxTokens: mode === 'tools' ? 256 : 32 });
+          const ok = r.success && r.valid;
+          const category = ok ? null : diagnoseFailure({ status: r.httpStatus, message: r.error ?? '', stage: 'chat' });
+          results.push({ check: mode, ok, status: r.httpStatus, latencyMs: r.latencyMs, ttfbMs: r.ttfbMs, error: r.error, category, hint: category ? FAILURE_HINTS[category] : null, output: r.output, model: upstreamId });
+        }
+        const summary = { at: Date.now(), model: upstreamId ?? null, keyId: key?.id ?? null, ok: results.every((x) => x.ok), results };
+        settings.setState(`provider-test:${p.id}`, JSON.stringify(summary));
+        logs.event(summary.ok ? 'info' : 'warn', 'admin', `Diagnostics for "${p.name}": ${results.filter((x) => x.ok).length}/${results.length} OK`);
+        return summary;
+      } finally {
+        diagnosing.delete(p.id);
+      }
     });
 
     scope.get('/api/admin/providers/:id/errors', async (req) => {
@@ -576,7 +644,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     });
 
     const testOpts = z.object({
-      mode: z.enum(['chat', 'stream', 'embeddings']).optional(),
+      mode: z.enum(['chat', 'stream', 'embeddings', 'tools']).optional(),
       prompt: z.string().max(2000).optional(),
       maxTokens: z.number().int().min(1).max(4096).optional(),
       keyId: z.number().int().positive().optional()
