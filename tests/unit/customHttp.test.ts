@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPath, parsePath } from '../../server/src/adapters/jsonpath.js';
-import { renderTemplate, templateVars, validateCustomConfig, mapCustomResponse } from '../../server/src/adapters/customHttp.js';
+import { renderTemplate, templateVars, validateCustomConfig, mapCustomResponse, customHttpAdapter } from '../../server/src/adapters/customHttp.js';
 import { buildUrl, isSecretHeader, validatePath } from '../../server/src/adapters/common.js';
 
 describe('jsonpath', () => {
@@ -39,6 +39,31 @@ describe('custom http template', () => {
     expect(r.choices[0].finish_reason).toBe('length');
     expect(r.usage.total_tokens).toBe(7);
     expect(() => mapCustomResponse(c, { error: { message: 'quota' } }, 'm')).toThrow(/quota/);
+  });
+});
+
+describe('custom http streaming', () => {
+  const provider: any = {
+    options: { custom: { requestTemplate: '{}', response: { content: 'text', error: 'problem' }, stream: { mode: 'ndjson', deltaPath: 'piece' } } }
+  };
+  const run = (body: string) => {
+    const tr = customHttpAdapter.createStreamTranslator({ provider, apiKey: '', upstreamModel: 'm', streamUsage: false }, { endpoint: 'chat', model: 'x/m', stream: true, json: {} });
+    const out = [...tr.push(Buffer.from(body)), ...tr.end()].join('');
+    return { tr, out };
+  };
+  it('forwards a mid-stream upstream error to the client instead of ending with a normal "stop" + [DONE]', () => {
+    const { tr, out } = run('{"piece":"Hel"}\n{"piece":"lo"}\n{"problem":"engine crashed"}\n');
+    expect(tr.error()).toBe('engine crashed');
+    expect(out).toContain('"content":"Hel"');
+    expect(out).toContain('engine crashed');
+    expect(out).not.toContain('"finish_reason":"stop"');
+    expect(out).not.toContain('[DONE]');
+  });
+  it('still ends a clean stream with stop + [DONE]', () => {
+    const { tr, out } = run('{"piece":"Hi"}\n');
+    expect(tr.error()).toBeNull();
+    expect(out).toContain('"finish_reason":"stop"');
+    expect(out.endsWith('data: [DONE]\n\n')).toBe(true);
   });
 });
 

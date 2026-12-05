@@ -191,6 +191,9 @@ class CustomStream implements StreamTranslator {
     const err = getPath(j, this.c.response?.error || 'error');
     if (err) {
       this._error = typeof err === 'string' ? err : err?.message ?? JSON.stringify(err).slice(0, 300);
+      // tell the client the stream failed (no failover is possible once bytes were sent)
+      out.push(sseData({ error: { message: this._error, type: 'api_error', code: null } }));
+      this.done = true;
       return;
     }
     const delta = str(getPath(j, s.deltaPath));
@@ -230,7 +233,7 @@ class CustomStream implements StreamTranslator {
       this.lineBuf = '';
       if (rest) this.handle(rest, out);
     } else for (const ev of this.sse.end()) this.handle(ev.data, out);
-    if (this._error && this.chars === 0) return out;
+    if (this._error) return out;
     if (!this.sentRole) out.push(this.chunk({ role: 'assistant', content: '' }));
     out.push(this.chunk({}, this.finish ?? 'stop'));
     if (this._usage) {
