@@ -1,0 +1,85 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AppConfig } from './config.js';
+import { openDatabase } from './db/database.js';
+import type { DB } from './db/database.js';
+import { Store } from './db/store.js';
+import { SecretBox, loadMasterKey } from './security/crypto.js';
+import { SettingsService } from './services/settings.js';
+import { LogService } from './services/logging.js';
+import { HttpClient } from './services/http.js';
+import { RouterEngine } from './router/engine.js';
+import { ApiKeyService } from './services/apikeys.js';
+import { SlidingWindowLimiter, LoginGuard } from './security/ratelimit.js';
+import { AuthService } from './services/auth.js';
+import { HealthChecker } from './services/healthcheck.js';
+
+export interface AppContext {
+  config: AppConfig;
+  db: DB;
+  box: SecretBox;
+  store: Store;
+  settings: SettingsService;
+  logs: LogService;
+  http: HttpClient;
+  engine: RouterEngine;
+  apiKeys: ApiKeyService;
+  auth: AuthService;
+  healthChecker: HealthChecker;
+  ipLimiter: SlidingWindowLimiter;
+  loginGuard: LoginGuard;
+  startedAt: number;
+  keySource: 'env' | 'file' | 'generated';
+  dbFile: string;
+  close(): Promise<void>;
+}
+
+export async function createContext(config: AppConfig): Promise<AppContext> {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const dbFile = path.join(config.dataDir, 'arshiarouter.db');
+  const db = openDatabase(dbFile);
+  const mk = loadMasterKey(config.dataDir, config.secretKey);
+  const box = new SecretBox(mk.key);
+  const store = new Store(db, box);
+  const settings = new SettingsService(db);
+  const logs = new LogService(db, config.quiet);
+  const http = new HttpClient(() => settings.general.allowPrivateProviderUrls, settings.router.connectTimeoutMs);
+  settings.onChange((s) => http.setConnectTimeout(s.router.connectTimeoutMs));
+  const engine = new RouterEngine(store, settings, http, logs);
+  const apiKeys = new ApiKeyService(store);
+  const auth = new AuthService(db, settings, config);
+  const healthChecker = new HealthChecker(store, settings, http, engine, logs);
+  const ctx: AppContext = {
+    config,
+    db,
+    box,
+    store,
+    settings,
+    logs,
+    http,
+    engine,
+    apiKeys,
+    auth,
+    healthChecker,
+    ipLimiter: new SlidingWindowLimiter(60_000),
+    loginGuard: new LoginGuard(5, 60_000, 60 * 60_000),
+    startedAt: Date.now(),
+    keySource: mk.source,
+    dbFile,
+    async close() {
+      healthChecker.stop();
+      logs.stop();
+      await http.close().catch(() => undefined);
+      try {
+        db.pragma('wal_checkpoint(TRUNCATE)');
+      } catch {
+        /* ignore */
+      }
+      db.close();
+    }
+  };
+  if (mk.source === 'generated') logs.event('info', 'security', `Generated new master encryption key at ${path.join(config.dataDir, 'secret.key')} — back this file up.`);
+  await auth.bootstrap(logs);
+  logs.start();
+  return ctx;
+}

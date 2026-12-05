@@ -1,0 +1,128 @@
+import type { Store } from '../db/store.js';
+import type { SettingsService } from './settings.js';
+import type { HttpClient } from './http.js';
+import { readText } from './http.js';
+import type { RouterEngine } from '../router/engine.js';
+import type { LogService } from './logging.js';
+import { getAdapter } from '../adapters/registry.js';
+import type { Provider, ProviderKey } from '../types.js';
+import { classifyHttpError, classifyNetworkError } from '../router/errors.js';
+import type { RemoteModel } from '../adapters/types.js';
+import { circuitIdFor } from '../router/planner.js';
+
+export interface ProbeResult {
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  models: RemoteModel[];
+  error: string | null;
+  at: number;
+}
+
+/** Active health monitoring + connection tests + model discovery. */
+export class HealthChecker {
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  readonly lastProbe = new Map<string, ProbeResult>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly settings: SettingsService,
+    private readonly http: HttpClient,
+    private readonly engine: RouterEngine,
+    private readonly logs: LogService
+  ) {}
+
+  async probe(provider: Provider, key: ProviderKey | null, apiKeyOverride?: string): Promise<ProbeResult> {
+    const adapter = getAdapter(provider.adapter);
+    const at = Date.now();
+    if (!adapter) return { ok: false, status: null, latencyMs: 0, models: [], error: `Unknown adapter ${provider.adapter}`, at };
+    let apiKey = apiKeyOverride ?? '';
+    if (!apiKeyOverride && key) {
+      try {
+        apiKey = this.store.decryptKey(key);
+      } catch {
+        return { ok: false, status: null, latencyMs: 0, models: [], error: 'کلید قابل رمزگشایی نیست', at };
+      }
+    }
+    const req = adapter.buildListModels(provider, apiKey);
+    const t0 = Date.now();
+    try {
+      const res = await this.http.send(req, { headersTimeoutMs: Math.min(30_000, this.settings.router.requestTimeoutMs), bodyTimeoutMs: 30_000 });
+      const text = await readText(res.body, 8 * 1024 * 1024);
+      const latencyMs = Date.now() - t0;
+      if (res.status < 200 || res.status >= 300) {
+        const err = classifyHttpError(res.status, text, res.headers);
+        return { ok: false, status: res.status, latencyMs, models: [], error: `${err.kind}: ${err.message}`, at };
+      }
+      let json: any = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: false, status: res.status, latencyMs, models: [], error: 'پاسخ JSON معتبر نیست', at };
+      }
+      return { ok: true, status: res.status, latencyMs, models: adapter.parseListModels(json), error: null, at };
+    } catch (e) {
+      const err = classifyNetworkError(e);
+      return { ok: false, status: null, latencyMs: Date.now() - t0, models: [], error: err.message, at };
+    }
+  }
+
+  /** Probe one provider (all keys or keyless) and update circuits for auto-recovery. */
+  async checkProvider(provider: Provider): Promise<Array<{ keyId: number | null; result: ProbeResult }>> {
+    const snap = this.store.snapshot();
+    const keys = snap.keys.filter((k) => k.providerId === provider.id && k.enabled);
+    const adapter = getAdapter(provider.adapter);
+    const pool: Array<ProviderKey | null> = keys.length ? keys : adapter && !adapter.requiresKey ? [null] : [];
+    const out: Array<{ keyId: number | null; result: ProbeResult }> = [];
+    for (const key of pool) {
+      const result = await this.probe(provider, key);
+      const cid = circuitIdFor(provider, key);
+      this.lastProbe.set(cid, result);
+      const state = this.engine.circuits.state(cid);
+      if (result.ok && state !== 'closed') {
+        this.engine.circuits.reset(cid);
+        this.logs.event('info', 'health', `Auto-recovered ${provider.name}${key ? ` [${key.label}]` : ''} after successful health check`);
+      } else if (!result.ok) {
+        if (key) this.store.recordKeyOutcome(key.id, false, `health: ${result.error}`);
+        this.logs.event('warn', 'health', `Health check failed for ${provider.name}${key ? ` [${key.label}]` : ''}: ${result.error}`);
+      }
+      out.push({ keyId: key?.id ?? null, result });
+    }
+    return out;
+  }
+
+  async runOnce() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (const p of this.store.snapshot().providers.filter((x) => x.enabled)) {
+        await this.checkProvider(p);
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  start() {
+    this.schedule();
+    this.settings.onChange(() => this.schedule());
+  }
+
+  private schedule() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    const sec = this.settings.router.healthCheckIntervalSec;
+    if (sec > 0) {
+      this.timer = setInterval(() => {
+        this.runOnce().catch((e) => this.logs.event('error', 'health', `Health check loop error: ${(e as Error).message}`));
+      }, sec * 1000);
+      this.timer.unref();
+    }
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
