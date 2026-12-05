@@ -7,7 +7,7 @@ import type { LogService } from './logging.js';
 import { getAdapter } from '../adapters/registry.js';
 import type { Provider, ProviderKey } from '../types.js';
 import { classifyHttpError, classifyNetworkError } from '../router/errors.js';
-import type { RemoteModel } from '../adapters/types.js';
+import type { GatewayRequest, ProviderAdapter, RemoteModel } from '../adapters/types.js';
 import { circuitIdFor } from '../router/planner.js';
 
 export interface ProbeResult {
@@ -45,6 +45,7 @@ export class HealthChecker {
         return { ok: false, status: null, latencyMs: 0, models: [], error: 'کلید قابل رمزگشایی نیست', at };
       }
     }
+    if (adapter.canListModels && !adapter.canListModels(provider)) return this.probeChat(provider, adapter, apiKey, at);
     const req = adapter.buildListModels(provider, apiKey);
     const t0 = Date.now();
     try {
@@ -61,9 +62,45 @@ export class HealthChecker {
       } catch {
         return { ok: false, status: res.status, latencyMs, models: [], error: 'پاسخ JSON معتبر نیست', at };
       }
-      return { ok: true, status: res.status, latencyMs, models: adapter.parseListModels(json), error: null, at };
+      return { ok: true, status: res.status, latencyMs, models: adapter.parseListModels(json, provider), error: null, at };
     } catch (e) {
       const err = classifyNetworkError(e);
+      return { ok: false, status: null, latencyMs: Date.now() - t0, models: [], error: err.message, at };
+    }
+  }
+
+  /**
+   * Connection test for providers without a model-list endpoint: send a real (tiny) chat request
+   * to the default model (or the first registered model) and require a 2xx answer that maps to content.
+   */
+  private async probeChat(provider: Provider, adapter: ProviderAdapter, apiKey: string, at: number): Promise<ProbeResult> {
+    const model =
+      provider.options?.defaultModel?.trim() ||
+      this.store.listModels().find((m) => m.providerId === provider.id && m.enabled)?.upstreamId ||
+      '';
+    if (!model) return { ok: false, status: null, latencyMs: 0, models: [], error: 'این Provider مسیر لیست مدل ندارد؛ برای تست اتصال یک «مدل پیش‌فرض» یا مدل دستی تعریف کنید', at };
+    const t0 = Date.now();
+    try {
+      const greq: GatewayRequest = { endpoint: 'chat', model, stream: false, json: { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8 } };
+      const req = adapter.buildRequest({ provider, apiKey, upstreamModel: model, streamUsage: false }, greq);
+      const res = await this.http.send(req, { headersTimeoutMs: Math.min(60_000, this.settings.router.requestTimeoutMs), bodyTimeoutMs: 60_000 });
+      const text = await readText(res.body, 4 * 1024 * 1024);
+      const latencyMs = Date.now() - t0;
+      if (res.status < 200 || res.status >= 300) {
+        const err = classifyHttpError(res.status, text, res.headers);
+        return { ok: false, status: res.status, latencyMs, models: [], error: `${err.kind}: ${err.message}`, at };
+      }
+      let json: any;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: false, status: res.status, latencyMs, models: [], error: 'پاسخ JSON معتبر نیست', at };
+      }
+      const out = adapter.transformResponse({ provider, apiKey, upstreamModel: model, streamUsage: false }, greq, json);
+      if (!out?.choices?.length) return { ok: false, status: res.status, latencyMs, models: [], error: 'پاسخ شامل محتوای قابل‌تبدیل نیست', at };
+      return { ok: true, status: res.status, latencyMs, models: [], error: null, at };
+    } catch (e) {
+      const err = e instanceof Error && !(e as any).code ? { message: e.message } : classifyNetworkError(e);
       return { ok: false, status: null, latencyMs: Date.now() - t0, models: [], error: err.message, at };
     }
   }

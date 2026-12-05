@@ -3,12 +3,15 @@ import { ENDPOINT_PATHS } from './types.js';
 import { SseParser } from './sse.js';
 import { replaceMultipartField } from './multipart.js';
 import type { Provider } from '../types.js';
+import { applyAuth, buildUrl, customHeaders, withExtraBody } from './common.js';
+import type { PathKey } from './common.js';
 
-function authHeaders(provider: Provider, apiKey: string): Record<string, string> {
-  const h: Record<string, string> = { ...provider.headers };
-  if (apiKey) h['authorization'] = `Bearer ${apiKey}`;
-  return h;
+function auth(provider: Provider, apiKey: string): { headers: Record<string, string>; query: Record<string, string> } {
+  const a = applyAuth(provider, apiKey, 'bearer');
+  return { headers: { ...customHeaders(provider), ...a.headers }, query: a.query };
 }
+
+const PATH_KEY: Partial<Record<string, PathKey>> = { chat: 'chat', embeddings: 'embeddings' };
 
 export function usageFromOpenAI(u: any): Usage | null {
   if (!u || typeof u !== 'object') return null;
@@ -90,7 +93,8 @@ export const openaiCompatibleAdapter: ProviderAdapter = {
   supports: ['chat', 'completions', 'embeddings', 'responses', 'images', 'speech', 'transcriptions', 'translations'],
 
   buildListModels(provider, apiKey): UpstreamHttpRequest {
-    return { url: `${provider.baseUrl}/models`, method: 'GET', headers: { ...authHeaders(provider, apiKey), accept: 'application/json' } };
+    const a = auth(provider, apiKey);
+    return { url: buildUrl(provider, 'models', '/models', a.query), method: 'GET', headers: { ...a.headers, accept: 'application/json' } };
   },
 
   parseListModels(json): RemoteModel[] {
@@ -112,8 +116,9 @@ export const openaiCompatibleAdapter: ProviderAdapter = {
   },
 
   buildRequest(ctx: AdapterContext, req: GatewayRequest): UpstreamHttpRequest {
-    const url = `${ctx.provider.baseUrl}${ENDPOINT_PATHS[req.endpoint]}`;
-    const headers = authHeaders(ctx.provider, ctx.apiKey);
+    const a = auth(ctx.provider, ctx.apiKey);
+    const url = buildUrl(ctx.provider, PATH_KEY[req.endpoint] ?? null, ENDPOINT_PATHS[req.endpoint], a.query, ctx.upstreamModel);
+    const headers = a.headers;
     if (req.raw) {
       return {
         url,
@@ -122,7 +127,7 @@ export const openaiCompatibleAdapter: ProviderAdapter = {
         body: replaceMultipartField(req.raw.buffer, req.raw.contentType, 'model', ctx.upstreamModel)
       };
     }
-    const body: Record<string, any> = { ...(req.json ?? {}), model: ctx.upstreamModel };
+    const body: Record<string, any> = withExtraBody({ ...(req.json ?? {}), model: ctx.upstreamModel }, ctx.provider);
     if (req.stream && (req.endpoint === 'chat' || req.endpoint === 'completions') && ctx.streamUsage && !body.stream_options) {
       body.stream_options = { include_usage: true };
     }

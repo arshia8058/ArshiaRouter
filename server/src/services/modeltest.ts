@@ -7,6 +7,7 @@ import type { SettingsService } from './settings.js';
 import type { LogService } from './logging.js';
 import { redact } from './logging.js';
 import { getAdapter } from '../adapters/registry.js';
+import { isStreamResponse } from '../adapters/types.js';
 import type { AdapterContext, GatewayRequest } from '../adapters/types.js';
 import { classifyNetworkError } from '../router/errors.js';
 import type { Model, Provider, ProviderKey } from '../types.js';
@@ -160,8 +161,10 @@ export class ModelTestService {
         return fail(sanitizeError(`HTTP ${res.status}: ${upstreamErrorMessage(body)}`, apiKey), res.status, key?.id ?? null);
       }
       const ct = String(res.headers['content-type'] ?? '');
-      if (mode === 'stream') {
-        if (!ct.includes('text/event-stream')) {
+      const nativeStream = isStreamResponse(adapter, ctx, greq, ct);
+      const synthStream = mode === 'stream' && !nativeStream && adapter.isStreamResponse !== undefined;
+      if (mode === 'stream' && !synthStream) {
+        if (!nativeStream) {
           const body = await readText(res.body, 256 * 1024).catch(() => '');
           return fail(sanitizeError(`Expected an SSE stream but got "${ct || 'no content-type'}": ${body.slice(0, 200)}`, apiKey), res.status, key?.id ?? null);
         }

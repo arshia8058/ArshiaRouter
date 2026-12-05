@@ -75,7 +75,11 @@ export interface ProviderAdapter {
   supports: Endpoint[];
   /** Build request for model listing / connection testing. */
   buildListModels(provider: Provider, apiKey: string): UpstreamHttpRequest;
-  parseListModels(json: any): RemoteModel[];
+  parseListModels(json: any, provider?: Provider): RemoteModel[];
+  /** False when this provider has no model-list endpoint (the connection test then sends a real chat request). Default: true. */
+  canListModels?(provider: Provider): boolean;
+  /** Whether a 2xx upstream response should be consumed as a stream. Default: stream requested and content-type is SSE. */
+  isStreamResponse?(ctx: AdapterContext, req: GatewayRequest, contentType: string): boolean;
   /** Build the upstream request for a gateway call. */
   buildRequest(ctx: AdapterContext, req: GatewayRequest): UpstreamHttpRequest;
   /** Convert a non-streaming upstream JSON response into OpenAI format. */
@@ -93,4 +97,8 @@ export interface ProviderPreset {
   baseUrl: string;
   local?: boolean;
   docs?: string;
+}
+
+export function isStreamResponse(adapter: ProviderAdapter, ctx: AdapterContext, req: GatewayRequest, contentType: string): boolean {
+  return adapter.isStreamResponse ? adapter.isStreamResponse(ctx, req, contentType) : req.stream && contentType.includes('text/event-stream');
 }

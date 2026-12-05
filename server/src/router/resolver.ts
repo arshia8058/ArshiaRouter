@@ -108,6 +108,14 @@ export function resolveModel(name: string, snap: CatalogSnapshot, opts: { modelF
     if (prefixProvider && prefixModelId) {
       return addStep(t, source === 'direct' ? 'pinned' : source, [{ provider: prefixProvider, model: virtualModel(prefixProvider, prefixModelId), virtual: true }], strategy);
     }
+
+    // 5. bare provider name (or `provider/`) -> that provider's default model
+    const bareProvider = slash < 0 ? snap.providerByName.get(t.toLowerCase()) : slash === t.length - 1 ? prefixProvider : undefined;
+    const dm = bareProvider?.options?.defaultModel?.trim();
+    if (bareProvider && dm && !visited.has(`default:${bareProvider.id}`)) {
+      visited.add(`default:${bareProvider.id}`);
+      return expand(`${bareProvider.name}/${dm}`, source, depth + 1, strategy);
+    }
     return false;
   };
 

@@ -16,6 +16,46 @@ export interface ProviderOptions {
   anthropicVersion?: string;
   /** Free-form note. */
   note?: string;
+  /** How the API key is sent. Unset = the adapter's native style (Bearer / x-api-key). */
+  authStyle?: 'bearer' | 'header' | 'query' | 'none';
+  /** Header name for authStyle=header (e.g. "api-key"). */
+  authHeaderName?: string;
+  /** Optional prefix for authStyle=header (e.g. "Token "). */
+  authPrefix?: string;
+  /** Query parameter name for authStyle=query (e.g. "key"). */
+  authQueryParam?: string;
+  /** Path overrides relative to the base URL; `{{model}}` is substituted. */
+  paths?: { chat?: string; models?: string; embeddings?: string };
+  /** Extra default JSON body params merged into every request (client values win). */
+  extraBody?: Record<string, any>;
+  /** Default upstream model id: used for `<provider>` requests, connection tests and test messages. */
+  defaultModel?: string;
+  /** Custom HTTP protocol mapping (adapter "custom-http"). */
+  custom?: CustomHttpConfig;
+}
+
+export interface CustomHttpConfig {
+  /** JSON request body template with {{placeholders}}. */
+  requestTemplate: string;
+  response: {
+    content: string;
+    finishReason?: string;
+    promptTokens?: string;
+    completionTokens?: string;
+    model?: string;
+    /** Path of an in-body error (default "error"). */
+    error?: string;
+  };
+  models?: { listPath?: string; idField?: string };
+  stream?: {
+    mode: 'none' | 'sse' | 'ndjson';
+    deltaPath?: string;
+    finishReasonPath?: string;
+    promptTokensPath?: string;
+    completionTokensPath?: string;
+    /** Data value that ends the stream (default "[DONE]"). */
+    doneValue?: string;
+  };
 }
 
 export interface ProviderRow {

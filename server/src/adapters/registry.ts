@@ -1,10 +1,13 @@
 import type { ProviderAdapter, ProviderPreset } from './types.js';
 import { openaiCompatibleAdapter } from './openai.js';
 import { anthropicAdapter } from './anthropic.js';
+import { customHttpAdapter } from './customHttp.js';
 
 /**
- * Adapter registry. To add a provider with a non OpenAI-compatible API, implement
- * ProviderAdapter in a new file and register it here.
+ * Adapter (protocol plugin) registry. A new protocol is ONE module that implements
+ * ProviderAdapter (see types.ts) plus ONE line in BUILTIN_ADAPTERS below. Nothing else in the
+ * core needs to change: the admin API, panel protocol list, gateway, router engine, health
+ * checks, model testing, analytics and backup all go through this registry.
  */
 const adapters = new Map<string, ProviderAdapter>();
 
@@ -20,8 +23,8 @@ export function listAdapters(): ProviderAdapter[] {
   return [...adapters.values()];
 }
 
-registerAdapter(openaiCompatibleAdapter);
-registerAdapter(anthropicAdapter);
+export const BUILTIN_ADAPTERS: ProviderAdapter[] = [openaiCompatibleAdapter, anthropicAdapter, customHttpAdapter];
+for (const a of BUILTIN_ADAPTERS) registerAdapter(a);
 
 /** Presets only pre-fill the form; they all use a registered adapter. */
 export const PRESETS: ProviderPreset[] = [
@@ -36,5 +39,8 @@ export const PRESETS: ProviderPreset[] = [
   { id: 'xai', label: 'xAI', adapter: 'openai-compatible', baseUrl: 'https://api.x.ai/v1' },
   { id: 'ollama', label: 'Ollama (محلی)', adapter: 'openai-compatible', baseUrl: 'http://127.0.0.1:11434/v1', local: true },
   { id: 'lmstudio', label: 'LM Studio (محلی)', adapter: 'openai-compatible', baseUrl: 'http://127.0.0.1:1234/v1', local: true },
-  { id: 'custom', label: 'سفارشی (OpenAI Compatible)', adapter: 'openai-compatible', baseUrl: '' }
+  { id: 'pollinations', label: 'Pollinations (رایگان، بدون کلید)', adapter: 'openai-compatible', baseUrl: 'https://text.pollinations.ai/openai' },
+  { id: 'custom', label: 'سفارشی (OpenAI Compatible)', adapter: 'openai-compatible', baseUrl: '' },
+  { id: 'custom-anthropic', label: 'سفارشی (Anthropic Compatible)', adapter: 'anthropic', baseUrl: '' },
+  { id: 'custom-http', label: 'سفارشی (Custom HTTP)', adapter: 'custom-http', baseUrl: '' }
 ];

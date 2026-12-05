@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { AdapterContext, GatewayRequest, ProviderAdapter, RemoteModel, StreamTranslator, UpstreamHttpRequest, Usage } from './types.js';
 import { SseParser, sseData } from './sse.js';
 import type { Provider } from '../types.js';
+import { applyAuth, buildUrl, customHeaders, withExtraBody } from './common.js';
 
 /**
  * Anthropic Messages API adapter: translates OpenAI chat.completions <-> Anthropic messages,
@@ -12,10 +13,14 @@ const DEFAULT_VERSION = '2023-06-01';
 
 function headers(provider: Provider, apiKey: string): Record<string, string> {
   return {
-    ...provider.headers,
-    'x-api-key': apiKey,
-    'anthropic-version': provider.options?.anthropicVersion || DEFAULT_VERSION
+    'anthropic-version': provider.options?.anthropicVersion || DEFAULT_VERSION,
+    ...customHeaders(provider),
+    ...applyAuth(provider, apiKey, 'x-api-key').headers
   };
+}
+
+function authQuery(provider: Provider, apiKey: string): Record<string, string> {
+  return applyAuth(provider, apiKey, 'x-api-key').query;
 }
 
 function textOf(content: any): string {
@@ -249,7 +254,7 @@ export const anthropicAdapter: ProviderAdapter = {
   supports: ['chat'],
 
   buildListModels(provider, apiKey): UpstreamHttpRequest {
-    return { url: `${provider.baseUrl}/models?limit=1000`, method: 'GET', headers: { ...headers(provider, apiKey), accept: 'application/json' } };
+    return { url: buildUrl(provider, 'models', '/models?limit=1000', authQuery(provider, apiKey)), method: 'GET', headers: { ...headers(provider, apiKey), accept: 'application/json' } };
   },
 
   parseListModels(json): RemoteModel[] {
@@ -261,9 +266,9 @@ export const anthropicAdapter: ProviderAdapter = {
 
   buildRequest(ctx: AdapterContext, req: GatewayRequest): UpstreamHttpRequest {
     if (req.endpoint !== 'chat') throw new Error(`Anthropic adapter does not support ${req.endpoint}`);
-    const body = toAnthropicRequest(req.json ?? {}, ctx.upstreamModel);
+    const body = withExtraBody(toAnthropicRequest(req.json ?? {}, ctx.upstreamModel), ctx.provider);
     return {
-      url: `${ctx.provider.baseUrl}/messages`,
+      url: buildUrl(ctx.provider, 'chat', '/messages', authQuery(ctx.provider, ctx.apiKey), ctx.upstreamModel),
       method: 'POST',
       headers: { ...headers(ctx.provider, ctx.apiKey), 'content-type': 'application/json', accept: req.stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify(body)

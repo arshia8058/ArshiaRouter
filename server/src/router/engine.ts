@@ -5,6 +5,7 @@ import { readBuffer, readText } from '../services/http.js';
 import type { LogService } from '../services/logging.js';
 import { redact } from '../services/logging.js';
 import { getAdapter } from '../adapters/registry.js';
+import { isStreamResponse } from '../adapters/types.js';
 import type { AdapterContext, GatewayRequest, StreamTranslator, Usage } from '../adapters/types.js';
 import { CircuitBreakers } from './circuit.js';
 import { HealthTracker } from './health.js';
@@ -493,8 +494,7 @@ export class RouterEngine {
     }
 
     // ---------- streaming ----------
-    const isSse = ct.includes('text/event-stream');
-    if (req.stream && isSse) {
+    if (isStreamResponse(adapter, ctx, req, ct)) {
       const translator: StreamTranslator = adapter.createStreamTranslator(ctx, req);
       const iterator = (res.body as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
       // Peek the first chunk so connection failures before any byte can still fail over.
