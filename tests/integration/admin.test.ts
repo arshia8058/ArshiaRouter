@@ -240,10 +240,11 @@ describe('provider management and analytics', () => {
     expect(embed.category).toBe('embedding');
     const chatModel = models.find((m: any) => m.upstreamId === 'gpt-mock');
     const mt = await t.admin('POST', `/api/admin/models/${chatModel.id}/test`);
-    expect(mt.json.ok).toBe(true);
+    expect(mt.json.success).toBe(true);
+    expect(mt.json.valid).toBe(true);
     expect(mt.json.output).toBe('hello from A');
     const et = await t.admin('POST', `/api/admin/models/${embed.id}/test`);
-    expect(et.json.ok).toBe(true);
+    expect(et.json.success && et.json.valid).toBe(true);
     const bulk = await t.admin('POST', '/api/admin/models/bulk', { ids: [embed.id], action: 'disable' });
     expect(bulk.json.affected).toBe(1);
   });
@@ -263,7 +264,7 @@ describe('provider management and analytics', () => {
     const ev = await t.admin('GET', '/api/admin/events?category=admin');
     expect(ev.json.items.length).toBeGreaterThan(0);
     const sys = await t.admin('GET', '/api/admin/system');
-    expect(sys.json.schemaVersion).toBe(1);
+    expect(sys.json.schemaVersion).toBe(2);
     const hc = await t.admin('POST', '/api/admin/router/health-check');
     expect(hc.json.results[0].ok).toBe(2);
   });

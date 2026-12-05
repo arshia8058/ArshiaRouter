@@ -33,7 +33,7 @@ function sendError(reply: FastifyReply, status: number, message: string, code: s
 }
 
 export function registerGateway(app: FastifyInstance, ctx: AppContext) {
-  const { engine, apiKeys, settings, logs, store } = ctx;
+  const { engine, apiKeys, settings, logs, store, comboRuns } = ctx;
 
   app.register(async (scope) => {
     scope.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: settings.general.maxRequestBodyMb * 1024 * 1024 }, (_req, body, done) => done(null, body));
@@ -66,6 +66,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
         seen.add(id);
         data.push({ id, object: 'model', created: Math.floor(created / 1000), owned_by: owned, ...extra });
       };
+      for (const c of snap.combos) if (c.enabled) push(c.name, 'arshiarouter-combo', c.createdAt, { combo: true, models: c.models });
       for (const a of snap.aliases) if (a.enabled) push(a.name, 'arshiarouter', a.createdAt, { alias: true });
       for (const m of snap.models) {
         const p = snap.providerById.get(m.providerId);
@@ -92,7 +93,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       return m;
     });
 
-    scope.get('/v1/health', async () => {
+    const health = async () => {
       const snap = store.snapshot();
       const enabled = snap.providers.filter((p) => p.enabled);
       let healthy = 0;
@@ -103,7 +104,9 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       }
       const status = enabled.length === 0 ? 'no_providers' : healthy === enabled.length ? 'ok' : healthy > 0 ? 'degraded' : 'down';
       return { status, providers: { total: enabled.length, healthy }, uptime_s: Math.round(process.uptime()), version: ctx.config.version };
-    });
+    };
+    scope.get('/v1/health', health);
+    scope.get('/health', health);
 
     // ---------- inference endpoints ----------
     for (const r of ROUTES) {
@@ -152,6 +155,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       reply.raw.on('close', onClose);
 
       const complete = (meta: ExecMeta) => {
+        if (meta.comboId) comboRuns.record(meta, { ts: started, source: 'api', apiKeyId, stream: greq.stream, latencyMs: Date.now() - started });
         const tokens = (meta.usage?.promptTokens ?? 0) + (meta.usage?.completionTokens ?? 0);
         if (apiKeyId) apiKeys.addUsage(apiKeyId, tokens);
         logs.request({
@@ -171,7 +175,8 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
           retries: meta.retries,
           fallbacks: meta.fallbacks,
           cost: meta.cost,
-          error: meta.error
+          error: meta.error,
+          comboId: meta.comboId
         });
       };
 
@@ -183,7 +188,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
         logs.event('error', 'gateway', `Unhandled router error: ${(e as Error).message}`);
         complete({
           providerId: null, providerName: null, providerKeyId: null, resolvedModel: null, attempts: 0, retries: 0, fallbacks: 0, usage: null,
-          tokensEstimated: false, ttfbMs: null, cost: 0, error: `internal: ${(e as Error).message}`, statusCode: 500, success: false
+          tokensEstimated: false, ttfbMs: null, cost: 0, error: `internal: ${(e as Error).message}`, statusCode: 500, success: false, trail: [], comboId: null, comboName: null
         });
         return sendError(reply, 500, 'Internal router error.', 'internal_error');
       }

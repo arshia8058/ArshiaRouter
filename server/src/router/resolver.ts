@@ -1,5 +1,5 @@
 import type { CatalogSnapshot } from '../db/store.js';
-import type { Model, Provider } from '../types.js';
+import type { Combo, Model, Provider } from '../types.js';
 import type { Strategy } from '../services/settings.js';
 import { STRATEGIES } from '../services/settings.js';
 
@@ -12,7 +12,9 @@ export interface StepEntry {
 
 export interface Step {
   label: string;
-  source: 'alias' | 'pinned' | 'direct' | 'fallback';
+  source: 'alias' | 'pinned' | 'direct' | 'fallback' | 'combo';
+  /** For combo steps: index of the combo target this step came from (0 = primary). */
+  comboIndex?: number;
   strategy?: Strategy;
   entries: StepEntry[];
 }
@@ -21,6 +23,8 @@ export interface Resolution {
   steps: Step[];
   /** True when no rule matched the requested model at all. */
   notFound: boolean;
+  /** Set when the requested name is an enabled combo. */
+  combo?: Combo;
 }
 
 const MAX_DEPTH = 6;
@@ -116,9 +120,25 @@ export function resolveModel(name: string, snap: CatalogSnapshot, opts: { modelF
     });
     if (!fresh.length) return entries.length > 0;
     steps.push({ label, source, strategy, entries: fresh });
-    if (opts.modelFallback) for (const e of fresh) if (e.model.fallbackModel) fallbackQueue.push(e.model.fallbackModel);
+    if (opts.modelFallback && source !== 'combo') for (const e of fresh) if (e.model.fallbackModel) fallbackQueue.push(e.model.fallbackModel);
     return true;
   };
+
+  // Combo: ordered targets (primary first), each its own step, strict priority order, no implicit model fallbacks.
+  const combo = snap.combos.find((c) => c.enabled && c.name === name.trim());
+  if (combo) {
+    let any = false;
+    combo.models.forEach((target, i) => {
+      const before = steps.length;
+      any = expand(target, 'combo', 1, 'priority') || any;
+      for (let j = before; j < steps.length; j++) {
+        steps[j].comboIndex = i;
+        steps[j].source = 'combo';
+        steps[j].strategy = 'priority';
+      }
+    });
+    return { steps, notFound: !any, combo };
+  }
 
   const found = expand(name, 'direct', 0);
   let guard = 0;

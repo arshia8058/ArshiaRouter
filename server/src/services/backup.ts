@@ -41,6 +41,20 @@ const backupSchema = z.object({
     })
   ),
   aliases: z.array(z.object({ name: z.string(), targets: z.array(z.string()), strategy: z.string().nullable(), enabled: z.boolean(), description: z.string().nullable() })),
+  combos: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().nullable(),
+        enabled: z.boolean(),
+        models: z.array(z.string()),
+        retries: z.number().nullable(),
+        timeoutMs: z.number(),
+        failover: z.enum(['default', 'any', 'none'])
+      })
+    )
+    .optional()
+    .default([]),
   apiKeys: z.array(
     z.object({
       name: z.string(),
@@ -131,6 +145,7 @@ export function exportBackup(ctx: AppContext, passphrase?: string): BackupFile {
     settings: ctx.settings.get(),
     providers,
     aliases: store.listAliases().map((a) => ({ name: a.name, targets: a.targets, strategy: a.strategy, enabled: a.enabled, description: a.description })),
+    combos: store.listCombos().map((c) => ({ name: c.name, description: c.description, enabled: c.enabled, models: c.models, retries: c.retries, timeoutMs: c.timeoutMs, failover: c.failover })),
     apiKeys
   };
 }
@@ -196,10 +211,10 @@ export function applyRestore(ctx: AppContext, raw: unknown, opts: { passphrase?:
   if (o.error) throw new Error(o.error);
   const { file, pbox } = o;
   const { store, db, box } = ctx;
-  const result = { providers: 0, keys: 0, keysSkipped: 0, models: 0, aliases: 0, apiKeys: 0 };
+  const result = { providers: 0, keys: 0, keysSkipped: 0, models: 0, aliases: 0, combos: 0, apiKeys: 0 };
   db.transaction(() => {
     if (opts.mode === 'replace') {
-      db.exec('DELETE FROM aliases; DELETE FROM models; DELETE FROM provider_keys; DELETE FROM providers; DELETE FROM api_keys;');
+      db.exec('DELETE FROM combos; DELETE FROM aliases; DELETE FROM models; DELETE FROM provider_keys; DELETE FROM providers; DELETE FROM api_keys;');
     }
     const existing = new Set(store.listProviders().map((p) => p.name));
     for (const p of file.providers) {
@@ -246,6 +261,12 @@ export function applyRestore(ctx: AppContext, raw: unknown, opts: { passphrase?:
       if (aliasNames.has(a.name)) continue;
       store.createAlias(a);
       result.aliases++;
+    }
+    const comboNames = new Set(store.listCombos().map((c) => c.name));
+    for (const c of file.combos ?? []) {
+      if (comboNames.has(c.name)) continue;
+      store.createCombo(c);
+      result.combos++;
     }
     const hashes = new Set((db.prepare('SELECT key_hash FROM api_keys').all() as any[]).map((r) => r.key_hash));
     for (const k of file.apiKeys) {

@@ -105,6 +105,10 @@ export interface ModelRow {
   source: string;
   created_at: number;
   updated_at: number;
+  test_status?: string | null;
+  test_at?: number | null;
+  test_latency_ms?: number | null;
+  test_error?: string | null;
 }
 
 export interface Model {
@@ -124,6 +128,11 @@ export interface Model {
   source: 'auto' | 'manual';
   createdAt: number;
   updatedAt: number;
+  /** Result of the last real access test: ok | invalid | error | null (never tested). */
+  testStatus?: string | null;
+  testAt?: number | null;
+  testLatencyMs?: number | null;
+  testError?: string | null;
 }
 
 export interface Alias {
@@ -175,4 +184,39 @@ export interface RequestLogEntry {
   cost: number;
   error: string | null;
   clientIp: string | null;
+  comboId?: number | null;
+}
+
+export const COMBO_FAILOVER = ['default', 'any', 'none'] as const;
+/**
+ * default: fail over on provider-side errors (timeouts, 5xx, 429, quota, auth, 404) — 4xx client errors stop.
+ * any:     also fail over on 4xx client errors (models may differ in what they accept).
+ * none:    never leave the primary model (only retries and its provider keys).
+ */
+export type ComboFailover = (typeof COMBO_FAILOVER)[number];
+
+export interface Combo {
+  id: number;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  /** Ordered targets: first = primary, rest = fallbacks. Each is `provider/model`, a model id or an alias. */
+  models: string[];
+  /** Retries per candidate (null = router default). */
+  retries: number | null;
+  /** Per-attempt timeout until response headers, ms (0 = provider/router default). */
+  timeoutMs: number;
+  failover: ComboFailover;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AttemptTrace {
+  provider: string;
+  model: string;
+  key: string | null;
+  status: number;
+  kind: string;
+  ms: number;
+  error?: string;
 }

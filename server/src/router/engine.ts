@@ -15,6 +15,7 @@ import type { ClassifiedError } from './errors.js';
 import { classifyHttpError, classifyNetworkError, openAIError } from './errors.js';
 import type { OpenAIErrorBody } from './errors.js';
 import { sseData } from '../adapters/sse.js';
+import type { AttemptTrace } from '../types.js';
 
 export interface ExecMeta {
   providerId: number | null;
@@ -31,6 +32,10 @@ export interface ExecMeta {
   error: string | null;
   statusCode: number;
   success: boolean;
+  /** Every upstream attempt in order (provider, model, outcome). */
+  trail: AttemptTrace[];
+  comboId: number | null;
+  comboName: string | null;
 }
 
 export type ExecResult =
@@ -56,7 +61,8 @@ export interface ExecOptions {
 export interface RoutePreview {
   model: string;
   notFound: boolean;
-  steps: Array<{ label: string; source: string; strategy: string; candidates: Array<{ provider: string; model: string; key: string | null; circuit: string; virtual: boolean }> }>;
+  combo: { id: number; name: string; failover: string; retries: number | null; timeoutMs: number } | null;
+  steps: Array<{ label: string; source: string; strategy: string; comboIndex?: number; candidates: Array<{ provider: string; model: string; key: string | null; circuit: string; virtual: boolean }> }>;
   skipped: SkippedCandidate[];
 }
 
@@ -175,6 +181,8 @@ export class RouterEngine {
     };
     let steps = resolution.steps;
     if (!rs.fallbackEnabled) steps = steps.filter((s) => s.source !== 'fallback');
+    // combo with failover=none: only the primary target (its keys/retries) may be used
+    if (resolution.combo?.failover === 'none') steps = steps.filter((s) => (s.comboIndex ?? 0) === 0);
     const planned = steps.map((s, i) => ({ step: s, candidates: planStep(s, i, features, deps, skipped) }));
     return { resolution, planned, skipped };
   }
@@ -184,9 +192,13 @@ export class RouterEngine {
     return {
       model: req.model,
       notFound: resolution.notFound,
+      combo: resolution.combo
+        ? { id: resolution.combo.id, name: resolution.combo.name, failover: resolution.combo.failover, retries: resolution.combo.retries, timeoutMs: resolution.combo.timeoutMs }
+        : null,
       steps: planned.map(({ step, candidates }) => ({
         label: step.label,
         source: step.source,
+        comboIndex: step.comboIndex,
         strategy: step.strategy ?? this.settings.router.strategy,
         candidates: candidates.map((c) => ({
           provider: c.provider.name,
@@ -203,7 +215,7 @@ export class RouterEngine {
   private newMeta(): ExecMeta {
     return {
       providerId: null, providerName: null, providerKeyId: null, resolvedModel: null, attempts: 0, retries: 0, fallbacks: 0,
-      usage: null, tokensEstimated: false, ttfbMs: null, cost: 0, error: null, statusCode: 0, success: false
+      usage: null, tokensEstimated: false, ttfbMs: null, cost: 0, error: null, statusCode: 0, success: false, trail: [], comboId: null, comboName: null
     };
   }
 
@@ -270,6 +282,13 @@ export class RouterEngine {
     const meta = this.newMeta();
     const { resolution, planned, skipped } = this.plan(req, true);
     const startedAt = Date.now();
+    const combo = resolution.combo ?? null;
+    if (combo) {
+      meta.comboId = combo.id;
+      meta.comboName = combo.name;
+    }
+    const maxRetries = combo && combo.retries != null ? combo.retries : rs.maxRetriesPerCandidate;
+    const timeoutOverride = combo && combo.timeoutMs > 0 ? combo.timeoutMs : 0;
 
     if (resolution.notFound) {
       meta.statusCode = 404;
@@ -277,6 +296,8 @@ export class RouterEngine {
       return { kind: 'error', status: 404, body: openAIError(404, `The model '${req.model}' does not exist or is not configured on this router.`, 'model_not_found'), headers: {}, meta };
     }
     const queue = planned.flatMap((p) => p.candidates);
+    // a combo is an explicit, ordered failover list: every listed candidate may be tried (bounded)
+    const maxAttempts = combo ? Math.min(100, Math.max(rs.maxAttempts, queue.length * (maxRetries + 1))) : rs.maxAttempts;
     if (!queue.length) {
       meta.statusCode = 503;
       const reason = skipped.length ? skipped.map((s) => `${s.provider}/${s.model}${s.key ? ` [${s.key}]` : ''}: ${s.reason}`).slice(0, 5).join('; ') : 'no candidates';
@@ -293,7 +314,7 @@ export class RouterEngine {
 
     for (const c of queue) {
       if (opts.signal.aborted) break;
-      if (meta.attempts >= rs.maxAttempts) break;
+      if (meta.attempts >= maxAttempts) break;
       // a previous attempt in this request may have opened this circuit / put the key on cool-down
       if (candidatesTried > 0) {
         if (!this.circuits.canAttempt(c.circuitId)) continue;
@@ -318,8 +339,8 @@ export class RouterEngine {
         streamUsage: c.provider.options?.streamUsage ?? rs.streamUsage
       };
 
-      for (let attempt = 0; attempt <= rs.maxRetriesPerCandidate; attempt++) {
-        if (opts.signal.aborted || meta.attempts >= rs.maxAttempts) break;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        if (opts.signal.aborted || meta.attempts >= maxAttempts) break;
         if (attempt > 0) {
           meta.retries++;
           const backoff = Math.min(rs.retryBackoffMaxMs, rs.retryBackoffMs * 2 ** (attempt - 1));
@@ -330,17 +351,25 @@ export class RouterEngine {
         }
         meta.attempts++;
         lastCandidate = c;
-        const outcome = await this.attempt(c, ctx, req, opts, meta, startedAt, release);
-        if (outcome.result) return outcome.result;
+        const t0 = Date.now();
+        const outcome = await this.attempt(c, ctx, req, opts, meta, startedAt, release, timeoutOverride);
+        const trace: AttemptTrace = { provider: c.provider.name, model: c.model.upstreamId, key: c.key?.label ?? null, status: 200, kind: 'ok', ms: Date.now() - t0 };
+        if (outcome.result) {
+          meta.trail.push(trace);
+          return outcome.result;
+        }
         lastErr = outcome.error!;
+        meta.trail.push({ ...trace, status: lastErr.status, kind: lastErr.kind, error: lastErr.message.slice(0, 300) });
         if (opts.signal.aborted) break;
+        // combo policy "any": a 4xx from one model must not stop the combo — move on to the next target
+        if (combo?.failover === 'any' && lastErr.kind === 'client') break;
         if (!lastErr.failover && !lastErr.retrySame) {
           // client error: identical for every provider
           return this.errorResult(lastErr, c, meta);
         }
         if (!lastErr.retrySame) break;
       }
-      if (lastErr && !lastErr.failover) break;
+      if (lastErr && !lastErr.failover && !(combo?.failover === 'any' && lastErr.kind === 'client')) break;
     }
 
     if (opts.signal.aborted) {
@@ -380,7 +409,8 @@ export class RouterEngine {
     opts: ExecOptions,
     meta: ExecMeta,
     startedAt: number,
-    release: () => void
+    release: () => void,
+    timeoutOverride = 0
   ): Promise<{ result?: ExecResult; error?: ClassifiedError }> {
     const rs = this.settings.router;
     const adapter = getAdapter(c.provider.adapter)!;
@@ -395,7 +425,7 @@ export class RouterEngine {
     this.limiter.hit(`p${c.provider.id}`);
     if (c.key) this.limiter.hit(`k${c.key.id}`);
     const t0 = Date.now();
-    const headersTimeout = c.provider.timeoutMs > 0 ? c.provider.timeoutMs : rs.requestTimeoutMs;
+    const headersTimeout = timeoutOverride > 0 ? timeoutOverride : c.provider.timeoutMs > 0 ? c.provider.timeoutMs : rs.requestTimeoutMs;
     let res: HttpResponse;
     try {
       res = await this.http.send(upstreamReq, { headersTimeoutMs: headersTimeout, bodyTimeoutMs: rs.streamIdleTimeoutMs, signal: opts.signal });
@@ -435,7 +465,8 @@ export class RouterEngine {
     const respHeaders = (): Record<string, string> => ({
       'x-arshiarouter-provider': c.provider.name,
       'x-arshiarouter-model': c.model.upstreamId,
-      'x-arshiarouter-attempts': String(meta.attempts)
+      'x-arshiarouter-attempts': String(meta.attempts),
+      ...(meta.comboName ? { 'x-arshiarouter-combo': meta.comboName } : {})
     });
     const ct = String(res.headers['content-type'] ?? '');
 

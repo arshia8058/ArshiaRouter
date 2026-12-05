@@ -10,6 +10,8 @@ import { AnalyticsService, rangeFromPreset } from '../services/analytics.js';
 import { exportBackup, previewRestore, applyRestore } from '../services/backup.js';
 import { circuitIdFor, healthIdFor } from '../router/planner.js';
 import type { Provider, ProviderKey } from '../types.js';
+import { COMBO_FAILOVER } from '../types.js';
+import { sanitizeError } from '../services/modeltest.js';
 import type { GatewayRequest } from '../adapters/types.js';
 import { schemaVersion } from '../db/database.js';
 
@@ -79,6 +81,16 @@ const aliasSchema = z.object({
   strategy: z.enum(STRATEGIES).nullable().optional(),
   enabled: z.boolean().optional(),
   description: z.string().trim().max(500).nullable().optional()
+});
+
+const comboSchema = z.object({
+  name: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9._:\-]*$/, 'فقط حروف انگلیسی، عدد و . _ - : (بدون فاصله و /)'),
+  description: z.string().trim().max(500).nullable().optional(),
+  enabled: z.boolean().optional(),
+  models: z.array(z.string().trim().min(1).max(300)).min(1, 'حداقل یک مدل لازم است').max(20),
+  retries: z.number().int().min(0).max(5).nullable().optional(),
+  timeoutMs: z.number().int().min(0).max(900_000).optional(),
+  failover: z.enum(COMBO_FAILOVER).optional()
 });
 
 const apiKeySchema = z.object({
@@ -203,7 +215,14 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         totals24h: totals,
         totalsAll: allTime,
         providers: { total: providers.length, enabled, healthy, list: providers.map((p) => ({ id: p.id, name: p.name, status: p.status, keys: p.keys.length, models: p.modelCount })) },
-        models: { total: models.length, enabled: models.filter((m) => m.enabled).length, aliases: store.listAliases().length },
+        models: {
+          total: models.length,
+          enabled: models.filter((m) => m.enabled).length,
+          aliases: store.listAliases().length,
+          combos: store.listCombos().length,
+          tested: models.filter((m) => m.testStatus).length,
+          testOk: models.filter((m) => m.testStatus === 'ok').length
+        },
         apiKeys: { total: store.listApiKeys().length, active: store.listApiKeys().filter((k) => k.status === 'active').length },
         series: analytics.timeseries(r, r.bucketMs),
         topModels: analytics.byModel(r, 5),
@@ -301,6 +320,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     scope.post('/api/admin/providers/:id/sync-models', async (req) => {
       const p = store.getProvider(idParam(req));
       if (!p) throw new HttpError(404, 'Provider یافت نشد');
+      const opts = parseBody(z.object({ pruneMissing: z.boolean().optional() }).default({}), req.body ?? {});
       const keys = store.listKeys(p.id).filter((k) => k.enabled);
       const pool: Array<ProviderKey | null> = keys.length ? keys : [null];
       let lastError = 'هیچ کلید فعالی وجود ندارد';
@@ -308,8 +328,13 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         const r = await healthChecker.probe(p, k);
         if (r.ok) {
           const res = store.syncModels(p.id, r.models);
-          logs.event('info', 'admin', `Synced models for "${p.name}": ${res.added} new / ${res.total} reported`);
-          return { ok: true, ...res };
+          // models the provider no longer reports (auto-discovered only; manual models are kept)
+          const reported = new Set(r.models.map((m) => m.id));
+          const missing = store.listModels().filter((m) => m.providerId === p.id && m.source === 'auto' && !reported.has(m.upstreamId));
+          let removed = 0;
+          if (opts.pruneMissing) for (const m of missing) removed += store.deleteModel(m.id) ? 1 : 0;
+          logs.event('info', 'admin', `Synced models for "${p.name}": ${res.added} new / ${res.total} reported${removed ? `, ${removed} removed` : ''}`);
+          return { ok: true, ...res, missing: opts.pruneMissing ? 0 : missing.length, removed };
         }
         lastError = r.error ?? 'خطا';
       }
@@ -423,31 +448,174 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       return { ok: true, affected: n };
     });
 
+    const testOpts = z.object({
+      mode: z.enum(['chat', 'stream', 'embeddings']).optional(),
+      prompt: z.string().max(2000).optional(),
+      maxTokens: z.number().int().min(1).max(4096).optional(),
+      keyId: z.number().int().positive().optional()
+    });
+
+    // Real access test: a request is sent straight to the model's provider and the result is persisted.
     scope.post('/api/admin/models/:id/test', async (req) => {
       const m = store.getModel(idParam(req));
       if (!m) throw new HttpError(404, 'مدل یافت نشد');
-      const p = store.getProvider(m.providerId)!;
-      const model = `${p.name}/${m.upstreamId}`;
-      const greq: GatewayRequest =
-        m.category === 'embedding'
-          ? { endpoint: 'embeddings', model, stream: false, json: { model, input: 'ArshiaRouter test' } }
-          : { endpoint: 'chat', model, stream: false, json: { model, messages: [{ role: 'user', content: 'Reply with the single word: OK' }], max_tokens: 16 } };
-      const started = Date.now();
-      const controller = new AbortController();
-      const result = await engine.execute(greq, { signal: controller.signal });
-      const meta = result.meta;
-      logs.request({
-        ts: started, apiKeyId: null, endpoint: greq.endpoint, requestedModel: model, resolvedModel: meta.resolvedModel, providerId: meta.providerId,
-        providerKeyId: meta.providerKeyId, statusCode: meta.statusCode, success: meta.success, stream: false, promptTokens: meta.usage?.promptTokens ?? 0,
-        completionTokens: meta.usage?.completionTokens ?? 0, tokensEstimated: meta.tokensEstimated, latencyMs: Date.now() - started, ttfbMs: meta.ttfbMs,
-        retries: meta.retries, fallbacks: meta.fallbacks, cost: meta.cost, error: meta.error ? `[test] ${meta.error}` : null, clientIp: 'panel'
+      const body = parseBody(testOpts.default({}), req.body ?? {});
+      return ctx.modelTests.testModel(m, body);
+    });
+
+    scope.post('/api/admin/model-tests/batch', async (req) => {
+      const body = parseBody(
+        testOpts
+          .omit({ keyId: true })
+          .extend({
+            modelIds: z.array(z.number().int().positive()).max(200).optional(),
+            providerId: z.number().int().positive().optional(),
+            onlyEnabled: z.boolean().default(true),
+            concurrency: z.number().int().min(1).max(8).default(3)
+          }),
+        req.body ?? {}
+      );
+      let models = store.listModels();
+      if (body.modelIds?.length) {
+        const ids = new Set(body.modelIds);
+        models = models.filter((m) => ids.has(m.id));
+      } else if (body.providerId) models = models.filter((m) => m.providerId === body.providerId);
+      else if (!body.modelIds) throw new HttpError(400, 'مدل یا Provider را مشخص کنید');
+      if (body.onlyEnabled) models = models.filter((m) => m.enabled);
+      if (!models.length) throw new HttpError(400, 'هیچ مدلی برای تست پیدا نشد');
+      if (models.length > 200) throw new HttpError(400, 'حداکثر ۲۰۰ مدل در هر تست گروهی');
+      const { modelIds: _a, providerId: _b, onlyEnabled: _c, ...opts } = body;
+      return ctx.modelTests.testMany(models, opts);
+    });
+
+    scope.get('/api/admin/model-tests', async (req) => {
+      const q = parseBody(
+        z.object({
+          page: z.coerce.number().int().min(1).max(100000).default(1),
+          pageSize: z.coerce.number().int().min(5).max(200).default(25),
+          modelId: z.coerce.number().int().positive().optional(),
+          providerId: z.coerce.number().int().positive().optional(),
+          status: z.enum(['ok', 'failed', '']).optional(),
+          batchId: z.string().max(40).optional(),
+          search: z.string().max(200).optional()
+        }),
+        req.query
+      );
+      return ctx.modelTests.list({ ...q, status: q.status || undefined, search: q.search || undefined, batchId: q.batchId || undefined });
+    });
+
+    scope.delete('/api/admin/model-tests', async () => {
+      const n = ctx.modelTests.clear();
+      logs.event('warn', 'admin', `Model test history cleared (${n} rows)`);
+      return { ok: true, deleted: n };
+    });
+
+    // ---------- combos ----------
+    const comboView = (c: ReturnType<typeof store.listCombos>[number], stats = ctx.comboRuns.stats()) => {
+      const snap = store.snapshot();
+      const preview = engine.preview({ endpoint: 'chat', model: c.name, stream: false, json: { model: c.name, messages: [{ role: 'user', content: '' }] } });
+      // per target: does it resolve, and how many usable candidates does it have right now
+      const targets = c.models.map((t, i) => {
+        const steps = preview.steps.filter((s) => s.comboIndex === i);
+        return { target: t, resolved: steps.length > 0, candidates: steps.reduce((n, s) => n + s.candidates.length, 0) };
       });
-      if (result.kind === 'json') {
-        const text = result.body?.choices?.[0]?.message?.content ?? (Array.isArray(result.body?.data) ? `embedding dims: ${result.body.data[0]?.embedding?.length ?? '?'}` : '');
-        return { ok: true, latencyMs: Date.now() - started, provider: meta.providerName, output: String(text ?? '').slice(0, 300), usage: meta.usage };
-      }
-      if (result.kind === 'error') return { ok: false, latencyMs: Date.now() - started, error: result.body.error.message, status: result.status };
-      return { ok: true, latencyMs: Date.now() - started, provider: meta.providerName, output: '(binary response)' };
+      void snap;
+      return { ...c, targets, stats: stats.get(c.id) ?? { runs: 0, ok: 0, avgLatencyMs: 0, lastTs: null, lastModel: null, lastSuccess: null } };
+    };
+
+    const checkComboName = (name: string, selfId?: number) => {
+      if (store.listCombos().some((c) => c.name === name && c.id !== selfId)) throw new HttpError(409, 'Combo با این نام وجود دارد');
+      if (store.listAliases().some((a) => a.name === name)) throw new HttpError(409, 'یک Alias با این نام وجود دارد');
+      if (name.includes('/')) throw new HttpError(400, 'نام Combo نباید / داشته باشد');
+    };
+
+    scope.get('/api/admin/combos', async () => {
+      const stats = ctx.comboRuns.stats();
+      return store.listCombos().map((c) => comboView(c, stats));
+    });
+
+    scope.post('/api/admin/combos', async (req) => {
+      const body = parseBody(comboSchema, req.body);
+      checkComboName(body.name);
+      const c = store.createCombo(body);
+      logs.event('info', 'admin', `Combo "${c.name}" created (${c.models.length} models)`);
+      return comboView(c);
+    });
+
+    scope.put('/api/admin/combos/:id', async (req) => {
+      const id = idParam(req);
+      if (!store.getCombo(id)) throw new HttpError(404, 'Combo یافت نشد');
+      const body = parseBody(comboSchema.partial(), req.body);
+      if (body.name) checkComboName(body.name, id);
+      return comboView(store.updateCombo(id, body)!);
+    });
+
+    scope.delete('/api/admin/combos/:id', async (req) => {
+      const id = idParam(req);
+      const c = store.getCombo(id);
+      if (!c || !store.deleteCombo(id)) throw new HttpError(404, 'Combo یافت نشد');
+      logs.event('info', 'admin', `Combo "${c.name}" deleted`);
+      return { ok: true };
+    });
+
+    // Real combo execution through the router engine (same path as /v1/chat/completions).
+    scope.post('/api/admin/combos/:id/test', async (req) => {
+      const c = store.getCombo(idParam(req));
+      if (!c) throw new HttpError(404, 'Combo یافت نشد');
+      if (!c.enabled) throw new HttpError(400, 'Combo غیرفعال است');
+      const body = parseBody(z.object({ prompt: z.string().max(2000).optional(), maxTokens: z.number().int().min(1).max(4096).optional() }).default({}), req.body ?? {});
+      const greq: GatewayRequest = {
+        endpoint: 'chat',
+        model: c.name,
+        stream: false,
+        json: { model: c.name, messages: [{ role: 'user', content: body.prompt?.trim() || 'Reply with the single word: OK' }], max_tokens: body.maxTokens ?? 16 }
+      };
+      const started = Date.now();
+      const result = await engine.execute(greq, { signal: new AbortController().signal });
+      const meta = result.meta;
+      const latencyMs = Date.now() - started;
+      const runId = ctx.comboRuns.record(meta, { ts: started, source: 'test', apiKeyId: null, stream: false, latencyMs });
+      logs.request({
+        ts: started, apiKeyId: null, endpoint: 'chat', requestedModel: c.name, resolvedModel: meta.resolvedModel, providerId: meta.providerId,
+        providerKeyId: meta.providerKeyId, statusCode: meta.statusCode, success: meta.success, stream: false, promptTokens: meta.usage?.promptTokens ?? 0,
+        completionTokens: meta.usage?.completionTokens ?? 0, tokensEstimated: meta.tokensEstimated, latencyMs, ttfbMs: meta.ttfbMs,
+        retries: meta.retries, fallbacks: meta.fallbacks, cost: meta.cost, error: meta.error ? `[combo-test] ${meta.error}` : null, clientIp: 'panel', comboId: c.id
+      });
+      const out =
+        result.kind === 'json'
+          ? String(result.body?.choices?.[0]?.message?.content ?? '').slice(0, 500)
+          : result.kind === 'error'
+            ? null
+            : '(non-JSON response)';
+      return {
+        ok: meta.success,
+        runId,
+        status: meta.statusCode,
+        latencyMs,
+        finalModel: meta.resolvedModel,
+        provider: meta.providerName,
+        attempts: meta.attempts,
+        fallbacks: meta.fallbacks,
+        retries: meta.retries,
+        usage: meta.usage,
+        trail: meta.trail,
+        output: out,
+        error: result.kind === 'error' ? sanitizeError(result.body.error.message) : null
+      };
+    });
+
+    scope.get('/api/admin/combo-runs', async (req) => {
+      const q = parseBody(
+        z.object({
+          page: z.coerce.number().int().min(1).max(100000).default(1),
+          pageSize: z.coerce.number().int().min(5).max(200).default(25),
+          comboId: z.coerce.number().int().positive().optional(),
+          status: z.enum(['success', 'failed', '']).optional(),
+          source: z.enum(['api', 'test', '']).optional()
+        }),
+        req.query
+      );
+      return ctx.comboRuns.list({ ...q, status: q.status || undefined, source: q.source || undefined });
     });
 
     // ---------- aliases ----------
@@ -456,6 +624,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     scope.post('/api/admin/aliases', async (req) => {
       const body = parseBody(aliasSchema, req.body);
       if (store.listAliases().some((a) => a.name === body.name)) throw new HttpError(409, 'Alias با این نام وجود دارد');
+      if (store.listCombos().some((c) => c.name === body.name)) throw new HttpError(409, 'یک Combo با این نام وجود دارد');
       return store.createAlias(body);
     });
 
@@ -554,6 +723,27 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       return k;
     });
 
+    scope.get('/api/admin/api-keys/:id/usage', async (req) => {
+      const id = idParam(req);
+      const key = store.getApiKey(id);
+      if (!key) throw new HttpError(404, 'کلید یافت نشد');
+      const q = parseBody(z.object({ range: z.enum(['1h', '24h', '7d', '30d']).default('7d') }), req.query);
+      logs.flush();
+      const r = { ...rangeFromPreset(q.range), apiKeyId: id };
+      const dayStart = new Date();
+      dayStart.setUTCHours(0, 0, 0, 0); // same UTC day window the daily request limit uses
+      return {
+        key,
+        range: q.range,
+        bucketMs: r.bucketMs,
+        totals: analytics.totals(r),
+        series: analytics.timeseries(r, r.bucketMs),
+        models: analytics.byModel(r, 10),
+        providers: analytics.byProvider(r),
+        today: store.countApiKeyRequestsSince(id, dayStart.getTime())
+      };
+    });
+
     scope.post('/api/admin/api-keys/:id/regenerate', async (req) => {
       const r = apiKeys.regenerate(idParam(req));
       if (!r) throw new HttpError(404, 'کلید یافت نشد');
@@ -604,9 +794,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     });
 
     scope.get('/api/admin/analytics', async (req) => {
-      const q = parseBody(z.object({ range: z.enum(['1h', '24h', '7d', '30d']).default('24h') }), req.query);
+      const q = parseBody(z.object({ range: z.enum(['1h', '24h', '7d', '30d']).default('24h'), apiKeyId: z.coerce.number().int().positive().optional() }), req.query);
       logs.flush();
-      const r = rangeFromPreset(q.range);
+      const r = { ...rangeFromPreset(q.range), apiKeyId: q.apiKeyId };
       return {
         range: q.range,
         totals: analytics.totals(r),
@@ -614,7 +804,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         bucketMs: r.bucketMs,
         providers: analytics.byProvider(r),
         models: analytics.byModel(r, 20),
-        apiKeys: analytics.byApiKey(r)
+        apiKeys: analytics.byApiKey(r),
+        combos: analytics.byCombo(r)
       };
     });
 
@@ -704,7 +895,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
 
     scope.post('/api/admin/maintenance/prune', async () => {
       logs.flush();
-      const r = logs.prune(settings.general.logRetentionDays, settings.general.eventRetentionDays);
+      const r = ctx.maintenance.prune();
+      if (!r) throw new HttpError(500, 'پاک‌سازی ناموفق بود');
       ctx.db.exec('PRAGMA optimize');
       return { ok: true, ...r };
     });

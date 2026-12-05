@@ -144,6 +144,70 @@ const MIGRATIONS: string[] = [
     meta TEXT
   );
   CREATE INDEX idx_events_ts ON events(ts);
+  `,
+  // 2: v1.1 — combo models, model testing history, per-model access status
+  `
+  CREATE TABLE combos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    models TEXT NOT NULL,
+    retries INTEGER,
+    timeout_ms INTEGER NOT NULL DEFAULT 0,
+    failover TEXT NOT NULL DEFAULT 'default',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE combo_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    combo_id INTEGER NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
+    ts INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    api_key_id INTEGER,
+    stream INTEGER NOT NULL DEFAULT 0,
+    success INTEGER NOT NULL,
+    status_code INTEGER NOT NULL,
+    final_model TEXT,
+    provider_id INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    fallbacks INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    trail TEXT NOT NULL DEFAULT '[]',
+    error TEXT
+  );
+  CREATE INDEX idx_combo_runs_combo_ts ON combo_runs(combo_id, ts);
+  CREATE INDEX idx_combo_runs_ts ON combo_runs(ts);
+  CREATE TABLE model_tests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    batch_id TEXT,
+    model_id INTEGER,
+    provider_id INTEGER,
+    provider_name TEXT NOT NULL,
+    upstream_model TEXT NOT NULL,
+    provider_key_id INTEGER,
+    mode TEXT NOT NULL,
+    success INTEGER NOT NULL,
+    valid INTEGER NOT NULL DEFAULT 0,
+    http_status INTEGER,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    ttfb_ms INTEGER,
+    response_model TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    output TEXT,
+    error TEXT
+  );
+  CREATE INDEX idx_model_tests_ts ON model_tests(ts);
+  CREATE INDEX idx_model_tests_model ON model_tests(model_id, ts);
+  ALTER TABLE models ADD COLUMN test_status TEXT;
+  ALTER TABLE models ADD COLUMN test_at INTEGER;
+  ALTER TABLE models ADD COLUMN test_latency_ms INTEGER;
+  ALTER TABLE models ADD COLUMN test_error TEXT;
+  ALTER TABLE request_logs ADD COLUMN combo_id INTEGER;
   `
 ];
 

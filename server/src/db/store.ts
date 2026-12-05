@@ -1,7 +1,8 @@
 import type { DB } from './database.js';
 import type { SecretBox } from '../security/crypto.js';
+import { COMBO_FAILOVER } from '../types.js';
 import type {
-  Alias, ApiKey, Model, ModelCaps, ModelRow, Provider, ProviderKey, ProviderKeyRow, ProviderOptions, ProviderRow
+  Combo, ComboFailover, Alias, ApiKey, Model, ModelCaps, ModelRow, Provider, ProviderKey, ProviderKeyRow, ProviderOptions, ProviderRow
 } from '../types.js';
 
 function parseJson<T>(s: string | null | undefined, def: T): T {
@@ -62,6 +63,16 @@ export interface AliasInput {
   strategy?: string | null;
   enabled?: boolean;
   description?: string | null;
+}
+
+export interface ComboInput {
+  name: string;
+  description?: string | null;
+  enabled?: boolean;
+  models: string[];
+  retries?: number | null;
+  timeoutMs?: number;
+  failover?: ComboFailover;
 }
 
 export interface ApiKeyInput {
@@ -145,6 +156,23 @@ export class Store {
     contextLength: r.context_length,
     fallbackModel: r.fallback_model,
     source: r.source === 'auto' ? 'auto' : 'manual',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    testStatus: r.test_status ?? null,
+    testAt: r.test_at ?? null,
+    testLatencyMs: r.test_latency_ms ?? null,
+    testError: r.test_error ?? null
+  });
+
+  private mapCombo = (r: any): Combo => ({
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    enabled: !!r.enabled,
+    models: parseJson<string[]>(r.models, []),
+    retries: r.retries ?? null,
+    timeoutMs: r.timeout_ms ?? 0,
+    failover: (COMBO_FAILOVER as readonly string[]).includes(r.failover) ? r.failover : 'default',
     createdAt: r.created_at,
     updatedAt: r.updated_at
   });
@@ -435,6 +463,55 @@ export class Store {
     return r.changes > 0;
   }
 
+  /** Persist the outcome of a real access test on the model row (does not bump the catalog version). */
+  setModelTestStatus(id: number, status: string, latencyMs: number | null, error: string | null) {
+    const now = Date.now();
+    this.db.prepare('UPDATE models SET test_status=?, test_at=?, test_latency_ms=?, test_error=? WHERE id=?').run(status, now, latencyMs, error, id);
+    const m = this.snapshotCache?.data.models.find((x) => x.id === id);
+    if (m) Object.assign(m, { testStatus: status, testAt: now, testLatencyMs: latencyMs, testError: error });
+  }
+
+  // ---------- combos ----------
+  listCombos(): Combo[] {
+    return this.db.prepare('SELECT * FROM combos ORDER BY name').all().map(this.mapCombo);
+  }
+
+  getCombo(id: number): Combo | undefined {
+    const r = this.db.prepare('SELECT * FROM combos WHERE id = ?').get(id);
+    return r ? this.mapCombo(r) : undefined;
+  }
+
+  getComboByName(name: string): Combo | undefined {
+    const r = this.db.prepare('SELECT * FROM combos WHERE name = ?').get(name);
+    return r ? this.mapCombo(r) : undefined;
+  }
+
+  createCombo(input: ComboInput): Combo {
+    const now = Date.now();
+    const info = this.db
+      .prepare('INSERT INTO combos(name, description, enabled, models, retries, timeout_ms, failover, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(input.name, input.description ?? null, input.enabled === false ? 0 : 1, JSON.stringify(input.models), input.retries ?? null, input.timeoutMs ?? 0, input.failover ?? 'default', now, now);
+    this.touch();
+    return this.getCombo(Number(info.lastInsertRowid))!;
+  }
+
+  updateCombo(id: number, patch: Partial<ComboInput>): Combo | undefined {
+    const cur = this.getCombo(id);
+    if (!cur) return undefined;
+    const n = { ...cur, ...patch };
+    this.db
+      .prepare('UPDATE combos SET name=?, description=?, enabled=?, models=?, retries=?, timeout_ms=?, failover=?, updated_at=? WHERE id=?')
+      .run(n.name, n.description ?? null, n.enabled ? 1 : 0, JSON.stringify(n.models), n.retries ?? null, n.timeoutMs ?? 0, n.failover, Date.now(), id);
+    this.touch();
+    return this.getCombo(id);
+  }
+
+  deleteCombo(id: number): boolean {
+    const r = this.db.prepare('DELETE FROM combos WHERE id = ?').run(id);
+    this.touch();
+    return r.changes > 0;
+  }
+
   // ---------- api keys ----------
   listApiKeys(): ApiKey[] {
     return this.db.prepare('SELECT * FROM api_keys ORDER BY id DESC').all().map(this.mapApiKey);
@@ -509,7 +586,8 @@ export class Store {
       providerByName: new Map(providers.map((p) => [p.name.toLowerCase(), p])),
       keys: this.listKeys(),
       models: this.listModels(),
-      aliases: this.listAliases()
+      aliases: this.listAliases(),
+      combos: this.listCombos()
     };
     this.snapshotCache = { version: this.version, data };
     return data;
@@ -524,4 +602,5 @@ export interface CatalogSnapshot {
   keys: ProviderKey[];
   models: Model[];
   aliases: Alias[];
+  combos: Combo[];
 }

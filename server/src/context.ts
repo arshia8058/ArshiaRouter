@@ -14,6 +14,9 @@ import { AuthService } from './services/auth.js';
 import { HealthChecker } from './services/healthcheck.js';
 import { ensureWritableDataDir } from './datadir.js';
 import { PublicUrlService } from './services/publicurl.js';
+import { ComboRunService } from './services/combos.js';
+import { ModelTestService } from './services/modeltest.js';
+import { Maintenance } from './services/maintenance.js';
 
 export interface AppContext {
   config: AppConfig;
@@ -30,6 +33,9 @@ export interface AppContext {
   ipLimiter: SlidingWindowLimiter;
   loginGuard: LoginGuard;
   publicUrl: PublicUrlService;
+  comboRuns: ComboRunService;
+  modelTests: ModelTestService;
+  maintenance: Maintenance;
   /** Actual TCP port after listen() (set by index.ts). */
   listenPort?: number;
   startedAt: number;
@@ -53,6 +59,9 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
   const apiKeys = new ApiKeyService(store);
   const auth = new AuthService(db, settings, config);
   const healthChecker = new HealthChecker(store, settings, http, engine, logs);
+  const comboRuns = new ComboRunService(db);
+  const modelTests = new ModelTestService(db, store, http, settings, logs);
+  const maintenance = new Maintenance(db, settings, logs, auth);
   const ctx: AppContext = {
     config,
     db,
@@ -71,10 +80,14 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
       load: () => settings.getState('publicOrigin'),
       save: (o) => settings.setState('publicOrigin', o)
     }),
+    comboRuns,
+    modelTests,
+    maintenance,
     startedAt: Date.now(),
     keySource: mk.source,
     dbFile,
     async close() {
+      maintenance.stop();
       healthChecker.stop();
       logs.stop();
       await http.close().catch(() => undefined);

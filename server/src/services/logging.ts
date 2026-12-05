@@ -35,9 +35,9 @@ export class LogService {
   constructor(private readonly db: DB, private readonly quiet = false, private readonly flushMs = 1000) {
     this.insertReq = db.prepare(
       `INSERT INTO request_logs(ts, api_key_id, endpoint, requested_model, resolved_model, provider_id, provider_key_id, status_code, success, stream,
-        prompt_tokens, completion_tokens, tokens_estimated, latency_ms, ttfb_ms, retries, fallbacks, cost, error, client_ip)
+        prompt_tokens, completion_tokens, tokens_estimated, latency_ms, ttfb_ms, retries, fallbacks, cost, error, client_ip, combo_id)
        VALUES (@ts, @apiKeyId, @endpoint, @requestedModel, @resolvedModel, @providerId, @providerKeyId, @statusCode, @success, @stream,
-        @promptTokens, @completionTokens, @tokensEstimated, @latencyMs, @ttfbMs, @retries, @fallbacks, @cost, @error, @clientIp)`
+        @promptTokens, @completionTokens, @tokensEstimated, @latencyMs, @ttfbMs, @retries, @fallbacks, @cost, @error, @clientIp, @comboId)`
     );
     this.insertEvt = db.prepare('INSERT INTO events(ts, level, category, message, meta) VALUES (?, ?, ?, ?, ?)');
     this.usageUpd = db.prepare(
@@ -87,6 +87,7 @@ export class LogService {
         for (const r of reqs) {
           this.insertReq.run({
             ...r,
+            comboId: r.comboId ?? null,
             success: r.success ? 1 : 0,
             stream: r.stream ? 1 : 0,
             tokensEstimated: r.tokensEstimated ? 1 : 0
@@ -108,12 +109,15 @@ export class LogService {
     }
   }
 
-  /** Delete old rows according to retention settings. */
+  /** Delete old rows according to retention settings (request logs, combo runs and model tests share the log retention). */
   prune(logDays: number, eventDays: number) {
     const now = Date.now();
-    const a = this.db.prepare('DELETE FROM request_logs WHERE ts < ?').run(now - logDays * 86_400_000).changes;
+    const cut = now - logDays * 86_400_000;
+    const a = this.db.prepare('DELETE FROM request_logs WHERE ts < ?').run(cut).changes;
     const b = this.db.prepare('DELETE FROM events WHERE ts < ?').run(now - eventDays * 86_400_000).changes;
-    return { requests: a, events: b };
+    const c = this.db.prepare('DELETE FROM combo_runs WHERE ts < ?').run(cut).changes;
+    const d = this.db.prepare('DELETE FROM model_tests WHERE ts < ?').run(cut).changes;
+    return { requests: a, events: b, comboRuns: c, modelTests: d };
   }
 
   stop() {

@@ -40,19 +40,7 @@ async function main() {
     ctx.loginGuard.sweep();
   }, 60_000);
   sweep.unref();
-  const prune = () => {
-    try {
-      ctx.logs.flush();
-      const r = ctx.logs.prune(ctx.settings.general.logRetentionDays, ctx.settings.general.eventRetentionDays);
-      ctx.auth.pruneSessions();
-      if (r.requests || r.events) ctx.logs.event('info', 'maintenance', `Pruned ${r.requests} request logs and ${r.events} events`);
-    } catch (e) {
-      ctx.logs.event('error', 'maintenance', `Prune failed: ${(e as Error).message}`);
-    }
-  };
-  prune();
-  const pruneTimer = setInterval(prune, 3600_000);
-  pruneTimer.unref();
+  ctx.maintenance.start();
 
   process.on('unhandledRejection', (reason) => {
     ctx.logs.event('error', 'process', `Unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`);
@@ -73,7 +61,6 @@ async function main() {
     shuttingDown = true;
     ctx.logs.event('info', 'process', `Received ${signal}, shutting down gracefully…`);
     clearInterval(sweep);
-    clearInterval(pruneTimer);
     const force = setTimeout(() => {
       console.error('Graceful shutdown timed out, forcing exit');
       process.exit(1);

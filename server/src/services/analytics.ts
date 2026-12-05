@@ -3,7 +3,11 @@ import type { DB } from '../db/database.js';
 export interface RangeQuery {
   from: number;
   to: number;
+  /** Restrict to one ArshiaRouter API key. */
+  apiKeyId?: number;
 }
+
+const k = (r: RangeQuery) => r.apiKeyId ?? null;
 
 export function rangeFromPreset(preset: string | undefined, now = Date.now()): RangeQuery & { bucketMs: number } {
   switch (preset) {
@@ -35,9 +39,9 @@ export class AnalyticsService {
                 COALESCE(SUM(cost),0) AS cost,
                 COALESCE(SUM(retries),0) AS retries,
                 COALESCE(SUM(fallbacks),0) AS fallbacks
-         FROM request_logs WHERE ts >= ? AND ts < ?`
+         FROM request_logs WHERE ts >= ? AND ts < ? AND (? IS NULL OR api_key_id = ?)`
       )
-      .get(r.from, r.to) as Record<string, number>;
+      .get(r.from, r.to, k(r), k(r)) as Record<string, number>;
   }
 
   timeseries(r: RangeQuery, bucketMs: number) {
@@ -47,9 +51,9 @@ export class AnalyticsService {
                 SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS failed,
                 SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens,
                 AVG(CASE WHEN success = 1 THEN latency_ms END) AS avgLatency, SUM(cost) AS cost
-         FROM request_logs WHERE ts >= ? AND ts < ? GROUP BY bucket ORDER BY bucket`
+         FROM request_logs WHERE ts >= ? AND ts < ? AND (? IS NULL OR api_key_id = ?) GROUP BY bucket ORDER BY bucket`
       )
-      .all(bucketMs, bucketMs, r.from, r.to) as any[];
+      .all(bucketMs, bucketMs, r.from, r.to, k(r), k(r)) as any[];
     const byBucket = new Map(rows.map((x) => [x.bucket, x]));
     const out: any[] = [];
     const start = Math.floor(r.from / bucketMs) * bucketMs;
@@ -77,10 +81,10 @@ export class AnalyticsService {
                 AVG(CASE WHEN l.success = 1 THEN l.latency_ms END) AS avgLatency, AVG(CASE WHEN l.success = 1 THEN l.ttfb_ms END) AS avgTtfb,
                 SUM(l.cost) AS cost, SUM(l.retries) AS retries, SUM(l.fallbacks) AS fallbacks
          FROM request_logs l LEFT JOIN providers p ON p.id = l.provider_id
-         WHERE l.ts >= ? AND l.ts < ? AND l.provider_id IS NOT NULL
+         WHERE l.ts >= ? AND l.ts < ? AND l.provider_id IS NOT NULL AND (? IS NULL OR l.api_key_id = ?)
          GROUP BY l.provider_id ORDER BY requests DESC`
       )
-      .all(r.from, r.to);
+      .all(r.from, r.to, k(r), k(r));
   }
 
   byModel(r: RangeQuery, limit = 20) {
@@ -89,9 +93,22 @@ export class AnalyticsService {
         `SELECT COALESCE(resolved_model, requested_model) AS model, COUNT(*) AS requests, SUM(success) AS success,
                 SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens,
                 AVG(CASE WHEN success = 1 THEN latency_ms END) AS avgLatency, SUM(cost) AS cost
-         FROM request_logs WHERE ts >= ? AND ts < ? GROUP BY model ORDER BY requests DESC LIMIT ?`
+         FROM request_logs WHERE ts >= ? AND ts < ? AND (? IS NULL OR api_key_id = ?) GROUP BY model ORDER BY requests DESC LIMIT ?`
       )
-      .all(r.from, r.to, limit);
+      .all(r.from, r.to, k(r), k(r), limit);
+  }
+
+  byCombo(r: RangeQuery) {
+    return this.db
+      .prepare(
+        `SELECT l.combo_id AS comboId, COALESCE(c.name, 'حذف‌شده') AS name, COUNT(*) AS requests, SUM(l.success) AS success,
+                SUM(l.fallbacks) AS fallbacks, AVG(CASE WHEN l.success = 1 THEN l.latency_ms END) AS avgLatency,
+                SUM(l.prompt_tokens + l.completion_tokens) AS tokens
+         FROM request_logs l LEFT JOIN combos c ON c.id = l.combo_id
+         WHERE l.ts >= ? AND l.ts < ? AND l.combo_id IS NOT NULL AND (? IS NULL OR l.api_key_id = ?)
+         GROUP BY l.combo_id ORDER BY requests DESC`
+      )
+      .all(r.from, r.to, k(r), k(r));
   }
 
   byApiKey(r: RangeQuery) {
