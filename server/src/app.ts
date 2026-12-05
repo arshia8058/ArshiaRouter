@@ -158,9 +158,10 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       index: false,
       wildcard: true,
       cacheControl: false,
-      setHeaders(res, filePath) {
-        if (filePath.includes(`${path.sep}assets${path.sep}`)) res.setHeader('cache-control', 'public, max-age=31536000, immutable');
-        else res.setHeader('cache-control', 'no-cache');
+      // @fastify/static 11: setHeaders receives the Fastify reply (not the raw ServerResponse).
+      setHeaders(reply, filePath) {
+        if (/[\\/]assets[\\/]/.test(filePath)) reply.header('cache-control', 'public, max-age=31536000, immutable');
+        else reply.header('cache-control', 'no-cache');
       }
     });
   }

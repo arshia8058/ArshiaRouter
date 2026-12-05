@@ -15,6 +15,8 @@ describe('mounted under BASE_PATH', () => {
     fs.mkdirSync(path.join(webDir, 'assets'));
     fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><html><head><title>x</title></head><body></body></html>');
     fs.writeFileSync(path.join(webDir, 'assets', 'app.js'), 'console.log(1)');
+    fs.writeFileSync(path.join(webDir, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    fs.writeFileSync(path.join(webDir, '.env'), 'SECRET=1');
     t = await createTestApp({ config: { basePath: '/router', webDir } });
     // helper's admin() uses un-prefixed urls; prefix them for this suite
     const orig = t.admin.bind(t);
@@ -35,6 +37,31 @@ describe('mounted under BASE_PATH', () => {
     expect(r.statusCode).toBe(301);
     expect(r.headers.location).toBe('/router/');
     expect((await t.app.inject({ url: '/router/healthz' })).json()).toEqual({ ok: true });
+  });
+
+  it('static files: cache headers, SPA fallback, 404s and path-traversal attempts', async () => {
+    const asset = await t.app.inject({ url: '/router/assets/app.js' });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.body).toBe('console.log(1)');
+    expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    const icon = await t.app.inject({ url: '/router/favicon.svg' });
+    expect(icon.statusCode).toBe(200);
+    expect(icon.headers['cache-control']).toBe('no-cache');
+    // client-side routes fall back to index.html; missing files with an extension and missing assets do not
+    for (const u of ['/router/combos', '/router/settings/system', '/combos']) {
+      const r = await t.app.inject({ url: u });
+      expect(r.statusCode, u).toBe(200);
+      expect(r.body, u).toContain('arshia-base');
+    }
+    expect((await t.app.inject({ url: '/router/assets/missing.js' })).statusCode).toBe(404);
+    expect((await t.app.inject({ url: '/router/missing.png' })).statusCode).toBe(404);
+    expect((await t.app.inject({ url: '/router/.env' })).body).not.toContain('SECRET');
+    for (const u of ['/router/../package.json', '/router/assets/..%2f..%2fpackage.json', '/router/%2e%2e/%2e%2e/etc/passwd', '/router/assets/%2e%2e%2f%2e%2e%2fetc%2fpasswd', '/router/..%5c..%5cetc%5cpasswd', '/router/assets/']) {
+      const r = await t.app.inject({ url: u });
+      expect(r.body, u).not.toContain('root:');
+      expect(r.body, u).not.toContain('"name"');
+      expect(r.body, u).not.toMatch(/<a href=/); // never a directory listing
+    }
   });
 
   it('admin API, session cookie path and /v1 gateway work under the prefix', async () => {
