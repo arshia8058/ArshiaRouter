@@ -4,7 +4,7 @@ Headless UI check for every panel page at 390px (mobile) and 1366px (desktop).
 - starts a tiny OpenAI-compatible mock upstream (Python) and the built server (dist/server/index.js)
 - seeds real data through the admin API (provider, model fetch, real model tests, combo, API key, requests)
 - opens every page in Chromium, fails on console errors / page errors / horizontal overflow
-- saves screenshots to $SHOT_DIR (default ../screenshots-v1.1)
+- saves screenshots to $SHOT_DIR (default ../screenshots-v1.2)
 
 Usage: npm run build && python3 tests/ui/ui_check.py
 """
@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.1"))
+SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.2"))
 PAGES = ["dashboard", "providers", "models", "combos", "testing", "keys", "analytics", "logs", "settings"]
 USER, PASS = "admin", "Ui-Check-Pass-123!"
 
@@ -90,6 +90,18 @@ def main():
             assert api("put", "/api/admin/settings", {"allowPrivateProviderUrls": True}).ok
             p1 = api("post", "/api/admin/providers", {"name": "mock-openai", "adapter": "openai-compatible", "baseUrl": mock_url, "apiKey": "sk-ui-check-0000000001"}).json()
             p2 = api("post", "/api/admin/providers", {"name": "backup", "adapter": "openai-compatible", "baseUrl": mock_url, "apiKey": "sk-ui-check-0000000002"}).json()
+            p3 = api("post", "/api/admin/providers", {
+                "name": "سرویس سفارشی من", "adapter": "custom-http", "baseUrl": mock_url, "apiKey": "ui-custom-key-1234567890",
+                "headers": {"X-Client": "ui-check", "X-Signature": "sig_0123456789abcdef0123456789"},
+                "options": {"authStyle": "header", "authHeaderName": "X-Custom-Token", "paths": {"chat": "/chat/completions", "models": "/models"},
+                            "extraBody": {"tenant": "ui"}, "defaultModel": "gpt-mock",
+                            "custom": {"requestTemplate": json.dumps({"model": "{{model}}", "messages": "{{messages}}", "max_tokens": "{{max_tokens}}"}),
+                                       "response": {"content": "choices[0].message.content", "promptTokens": "usage.prompt_tokens", "completionTokens": "usage.completion_tokens"},
+                                       "models": {"listPath": "data", "idField": "id"}, "stream": {"mode": "none"}}}}).json()
+            assert "id" in p3, p3
+            assert api("post", f"/api/admin/providers/{p3['id']}/sync-models", {}).ok
+            r = api("post", f"/api/admin/providers/{p3['id']}/test-message", {})
+            assert r.json().get("valid"), r.text()
             for p in (p1, p2):
                 assert api("post", f"/api/admin/providers/{p['id']}/sync-models", {}).ok
             models = api("get", "/api/admin/models").json()
@@ -127,6 +139,34 @@ def main():
                 page.get_by_role("button", name="اجرا").click()
                 page.wait_for_timeout(1200)
                 page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-combos-test-modal.png"))
+                # custom provider dialog: every tab of the edit dialog + the new-provider dialog
+                page.goto(f"{base}/#/providers"); page.wait_for_load_state("networkidle"); page.wait_for_timeout(500)
+                card = page.locator("section.card", has_text="سرویس سفارشی من").first
+                card.get_by_role("button", name="ویرایش").first.click()
+                page.wait_for_timeout(400)
+                for i, tab in enumerate(["عمومی", "احراز هویت و هدرها", "مسیرها و پارامترها", "Custom HTTP"]):
+                    errors.clear()
+                    page.get_by_role("button", name=tab, exact=True).click()
+                    page.wait_for_timeout(300)
+                    overflow = page.evaluate("() => Math.max(document.documentElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('[role=dialog], .modal, dialog')].map(d => d.scrollWidth - d.clientWidth))")
+                    page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-custom-provider-{i + 1}.png"))
+                    status = "ok" if not errors and overflow <= 0 else "FAIL"
+                    print(f"{tag:13} custom-tab{i + 1} overflow={overflow:<4} console_errors={len(errors)} {status}")
+                    if errors or overflow > 0:
+                        failures.append((tag, f"custom-tab{i + 1}", overflow, list(errors)))
+                page.get_by_role("button", name="پیام تست").click()
+                page.wait_for_timeout(1500)
+                page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-custom-provider-test-message.png"))
+                assert page.get_by_text("پاسخ gpt-mock").count() > 0, "test message result not shown"
+                page.keyboard.press("Escape")
+                page.goto(f"{base}/#/dashboard"); page.goto(f"{base}/#/providers"); page.wait_for_load_state("networkidle")
+                page.get_by_role("button", name="افزودن Provider").first.click()
+                page.wait_for_timeout(300)
+                page.locator("select").first.select_option("custom-http")
+                page.wait_for_timeout(300)
+                page.get_by_role("button", name="Custom HTTP", exact=True).click()
+                page.wait_for_timeout(300)
+                page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-custom-provider-new.png"))
                 page.close()
             browser.close()
     finally:

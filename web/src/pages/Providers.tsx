@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { del, post, put } from '../lib/api';
 import { ago, dateTime, fa, ms } from '../lib/format';
-import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, Select, StatusDot, Toggle, useConfirm, useToast, cx } from '../components/ui';
+import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, Select, StatusDot, Tabs, Textarea, Toggle, useConfirm, useToast, cx } from '../components/ui';
 import { STATUS_LABEL } from './Dashboard';
 
 interface KeyView {
@@ -35,7 +35,20 @@ interface ProviderView {
   rpmLimit: number;
   timeoutMs: number;
   headerNames: string[];
-  options: { streamUsage?: boolean; anthropicVersion?: string; note?: string };
+  headers?: Array<{ name: string; value: string; secret: boolean }>;
+  options: {
+    streamUsage?: boolean;
+    anthropicVersion?: string;
+    note?: string;
+    authStyle?: 'bearer' | 'header' | 'query' | 'none';
+    authHeaderName?: string;
+    authPrefix?: string;
+    authQueryParam?: string;
+    paths?: { chat?: string; models?: string; embeddings?: string };
+    extraBody?: Record<string, any>;
+    defaultModel?: string;
+    custom?: any;
+  };
   keys: KeyView[];
   modelCount: number;
   status: string;
@@ -74,7 +87,7 @@ export function ProvidersPage() {
         <Loading />
       ) : data && data.length === 0 ? (
         <Card>
-          <EmptyState icon="providers" title="Providerی ثبت نشده است" desc="OpenAI، OpenRouter، Groq، DeepSeek، Ollama یا هر سرویس سازگار با OpenAI را اضافه کنید." action={<Button variant="primary" icon="plus" onClick={() => setEditing('new')}>افزودن Provider</Button>} />
+          <EmptyState icon="providers" title="Providerی ثبت نشده است" desc="OpenAI، OpenRouter، Groq، Ollama، یا هر API دلخواه (OpenAI/Anthropic-compatible یا Custom HTTP) را اضافه کنید." action={<Button variant="primary" icon="plus" onClick={() => setEditing('new')}>افزودن Provider</Button>} />
         </Card>
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
@@ -114,7 +127,7 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <StatusDot tone={s.tone === 'default' ? 'muted' : s.tone} />
-            <h2 className="ltr truncate font-semibold">{p.name}</h2>
+            <h2 dir="auto" className="truncate font-semibold">{p.name}</h2>
             <Badge tone={s.tone}>{s.label}</Badge>
             <Badge tone="blue">{adapter?.label ?? p.adapter}</Badge>
           </div>
@@ -212,9 +225,32 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
   );
 }
 
+type Tab = 'general' | 'auth' | 'advanced' | 'custom';
+
+const SAMPLE_CUSTOM = {
+  requestTemplate: '',
+  content: 'output.text',
+  finishReason: '',
+  promptTokens: '',
+  completionTokens: '',
+  model: '',
+  error: '',
+  listPath: '',
+  idField: 'id',
+  streamMode: 'none' as 'none' | 'sse' | 'ndjson',
+  deltaPath: '',
+  streamFinish: '',
+  streamPrompt: '',
+  streamCompletion: '',
+  doneValue: ''
+};
+
 function ProviderModal({ provider, meta, onClose, onSaved }: { provider: ProviderView | null; meta: any; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const isNew = !provider;
+  const o = provider?.options ?? {};
+  const c = o.custom;
+  const [tab, setTab] = useState<Tab>('general');
   const [form, setForm] = useState({
     name: provider?.name ?? '',
     adapter: provider?.adapter ?? 'openai-compatible',
@@ -224,33 +260,120 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
     rpmLimit: provider?.rpmLimit ?? 0,
     timeoutMs: provider?.timeoutMs ?? 0,
     enabled: provider?.enabled ?? true,
-    streamUsage: provider?.options?.streamUsage ?? true,
-    anthropicVersion: provider?.options?.anthropicVersion ?? '',
+    streamUsage: o.streamUsage ?? true,
+    anthropicVersion: o.anthropicVersion ?? '',
     apiKey: '',
-    keyLabel: 'کلید اصلی'
+    keyLabel: 'کلید اصلی',
+    authStyle: (o.authStyle ?? '') as '' | 'bearer' | 'header' | 'query' | 'none',
+    authHeaderName: o.authHeaderName ?? '',
+    authPrefix: o.authPrefix ?? '',
+    authQueryParam: o.authQueryParam ?? '',
+    pathChat: o.paths?.chat ?? '',
+    pathModels: o.paths?.models ?? '',
+    pathEmbeddings: o.paths?.embeddings ?? '',
+    extraBody: o.extraBody ? JSON.stringify(o.extraBody, null, 2) : '',
+    defaultModel: o.defaultModel ?? '',
+    manualModels: ''
   });
-  const [headers, setHeaders] = useState<Array<{ k: string; v: string }>>(provider?.headerNames.map((k) => ({ k, v: '' })) ?? []);
+  const [cf, setCf] = useState(() =>
+    c
+      ? {
+          requestTemplate: c.requestTemplate,
+          content: c.response?.content ?? '',
+          finishReason: c.response?.finishReason ?? '',
+          promptTokens: c.response?.promptTokens ?? '',
+          completionTokens: c.response?.completionTokens ?? '',
+          model: c.response?.model ?? '',
+          error: c.response?.error ?? '',
+          listPath: c.models?.listPath ?? '',
+          idField: c.models?.idField ?? 'id',
+          streamMode: c.stream?.mode ?? 'none',
+          deltaPath: c.stream?.deltaPath ?? '',
+          streamFinish: c.stream?.finishReasonPath ?? '',
+          streamPrompt: c.stream?.promptTokensPath ?? '',
+          streamCompletion: c.stream?.completionTokensPath ?? '',
+          doneValue: c.stream?.doneValue ?? ''
+        }
+      : { ...SAMPLE_CUSTOM, requestTemplate: meta?.customHttp?.defaultTemplate ?? '{\n  "model": "{{model}}",\n  "messages": "{{messages}}"\n}' }
+  );
+  const [headers, setHeaders] = useState<Array<{ k: string; v: string; secret?: boolean }>>(
+    provider?.headers?.map((h) => ({ k: h.name, v: h.value, secret: h.secret })) ?? provider?.headerNames.map((k) => ({ k, v: '' })) ?? []
+  );
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
+  const setC = (k: string, v: any) => setCf((f) => ({ ...f, [k]: v }));
+  const isCustom = form.adapter === 'custom-http';
 
   const applyPreset = (id: string) => {
     const p = meta?.presets?.find((x: any) => x.id === id);
     if (!p) return;
-    setForm((f) => ({ ...f, adapter: p.adapter, baseUrl: p.baseUrl, name: f.name || (id === 'custom' ? '' : id) }));
+    setForm((f) => ({ ...f, adapter: p.adapter, baseUrl: p.baseUrl, name: f.name || (id.startsWith('custom') ? '' : id) }));
   };
 
   const headerObj = () => Object.fromEntries(headers.filter((h) => h.k.trim()).map((h) => [h.k.trim(), h.v]));
 
+  const buildOptions = () => {
+    let extraBody: any;
+    if (form.extraBody.trim()) {
+      try {
+        extraBody = JSON.parse(form.extraBody);
+      } catch {
+        throw new Error('پارامترهای اضافهٔ بدنه باید JSON معتبر باشد');
+      }
+      if (!extraBody || typeof extraBody !== 'object' || Array.isArray(extraBody)) throw new Error('پارامترهای اضافهٔ بدنه باید یک شیء JSON باشد');
+    }
+    const opt: any = {
+      streamUsage: form.streamUsage,
+      ...(form.adapter === 'anthropic' && form.anthropicVersion ? { anthropicVersion: form.anthropicVersion } : {}),
+      ...(form.authStyle ? { authStyle: form.authStyle } : {}),
+      ...(form.authStyle === 'header' ? { authHeaderName: form.authHeaderName.trim(), authPrefix: form.authPrefix } : {}),
+      ...(form.authStyle === 'query' ? { authQueryParam: form.authQueryParam.trim() } : {}),
+      paths: { chat: form.pathChat.trim(), models: form.pathModels.trim(), embeddings: form.pathEmbeddings.trim() },
+      ...(extraBody ? { extraBody } : {}),
+      ...(form.defaultModel.trim() ? { defaultModel: form.defaultModel.trim() } : {})
+    };
+    if (isCustom) {
+      const t = (s: string) => s.trim() || undefined;
+      opt.custom = {
+        requestTemplate: cf.requestTemplate,
+        response: { content: cf.content.trim(), finishReason: t(cf.finishReason), promptTokens: t(cf.promptTokens), completionTokens: t(cf.completionTokens), model: t(cf.model), error: t(cf.error) },
+        models: { listPath: t(cf.listPath), idField: t(cf.idField) },
+        stream: cf.streamMode === 'none' ? { mode: 'none' } : { mode: cf.streamMode, deltaPath: t(cf.deltaPath), finishReasonPath: t(cf.streamFinish), promptTokensPath: t(cf.streamPrompt), completionTokensPath: t(cf.streamCompletion), doneValue: t(cf.doneValue) }
+      };
+    }
+    return opt;
+  };
+
   const doTest = async () => {
+    setTest(null);
+    setErr(null);
+    setBusy(true);
+    try {
+      const r = await post('/api/admin/providers/test-draft', {
+        adapter: form.adapter,
+        baseUrl: form.baseUrl,
+        apiKey: form.apiKey || undefined,
+        headers: headerObj(),
+        options: buildOptions(),
+        providerId: provider?.id
+      });
+      setTest(r.ok ? { ok: true, text: `اتصال موفق · ${r.modelCount ? `${fa(r.modelCount)} مدل` : 'درخواست واقعی پاسخ داد'} · ${ms(r.latencyMs)}` } : { ok: false, text: r.error ?? 'ناموفق' });
+    } catch (e) {
+      setTest({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doMessage = async () => {
+    if (!provider) return;
     setTest(null);
     setBusy(true);
     try {
-      const r = isNew || form.apiKey
-        ? await post('/api/admin/providers/test-draft', { adapter: form.adapter, baseUrl: form.baseUrl, apiKey: form.apiKey || undefined, headers: headerObj() })
-        : await post(`/api/admin/providers/${provider!.id}/test`, {}).then((x) => ({ ok: x.ok, error: x.results.find((y: any) => !y.ok)?.error, modelCount: x.results[0]?.modelCount, latencyMs: x.results[0]?.latencyMs }));
-      setTest(r.ok ? { ok: true, text: `اتصال موفق · ${fa(r.modelCount)} مدل · ${ms(r.latencyMs)}` } : { ok: false, text: r.error ?? 'ناموفق' });
+      const r = await post(`/api/admin/providers/${provider.id}/test-message`, { model: form.defaultModel.trim() || undefined, prompt: 'سلام! فقط بگو OK' });
+      setTest(r.valid ? { ok: true, text: `پاسخ ${r.upstreamModel}: «${r.output}» · ${ms(r.latencyMs)}` } : { ok: false, text: r.error ?? 'پاسخ نامعتبر' });
     } catch (e) {
       setTest({ ok: false, text: (e as Error).message });
     } finally {
@@ -272,19 +395,37 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
         timeoutMs: form.timeoutMs,
         enabled: form.enabled,
         headers: headerObj(),
-        options: { streamUsage: form.streamUsage, ...(form.adapter === 'anthropic' && form.anthropicVersion ? { anthropicVersion: form.anthropicVersion } : {}) }
+        options: buildOptions()
       };
+      let id = provider?.id;
       if (isNew) {
         if (form.apiKey) {
           body.apiKey = form.apiKey;
           body.keyLabel = form.keyLabel || 'کلید اصلی';
         }
-        await post('/api/admin/providers', body);
-        toast('Provider اضافه شد. حالا «دریافت مدل‌ها» را بزنید.');
-      } else {
-        await put(`/api/admin/providers/${provider!.id}`, body);
-        toast('تغییرات ذخیره شد');
+        id = (await post('/api/admin/providers', body)).id;
+      } else await put(`/api/admin/providers/${provider!.id}`, body);
+      const manual = form.manualModels.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      let added = 0;
+      for (const m of manual) {
+        try {
+          await post('/api/admin/models', { providerId: id, upstreamId: m });
+          added++;
+        } catch {
+          /* duplicate */
+        }
       }
+      let synced = '';
+      const canList = !isCustom || !!form.pathModels.trim();
+      if (isNew && canList) {
+        try {
+          const r = await post(`/api/admin/providers/${id}/sync-models`, {});
+          synced = ` · ${fa(r.total)} مدل دریافت شد`;
+        } catch {
+          synced = ' · دریافت خودکار مدل‌ها ناموفق بود';
+        }
+      }
+      toast(`${isNew ? 'Provider اضافه شد' : 'تغییرات ذخیره شد'}${added ? ` · ${fa(added)} مدل دستی` : ''}${synced}`);
       onSaved();
     } catch (e) {
       setErr((e as Error).message);
@@ -294,6 +435,12 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
   };
 
   const adapter = meta?.adapters?.find((a: any) => a.id === form.adapter);
+  const tabs: Array<{ value: Tab; label: string }> = [
+    { value: 'general', label: 'عمومی' },
+    { value: 'auth', label: 'احراز هویت و هدرها' },
+    { value: 'advanced', label: 'مسیرها و پارامترها' },
+    ...(isCustom ? [{ value: 'custom' as Tab, label: 'Custom HTTP' }] : [])
+  ];
 
   return (
     <Modal
@@ -305,84 +452,177 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
         <>
           <Button variant="primary" loading={busy} onClick={save}>{isNew ? 'افزودن' : 'ذخیره'}</Button>
           <Button icon="bolt" loading={busy} onClick={doTest} disabled={!form.baseUrl}>تست اتصال</Button>
+          {!isNew && <Button loading={busy} onClick={doMessage}>پیام تست</Button>}
           <Button variant="ghost" onClick={onClose}>انصراف</Button>
         </>
       }
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        {isNew && (
-          <Field label="الگوی آماده" className="sm:col-span-2" hint="فقط فرم را پر می‌کند؛ همه‌چیز قابل تغییر است.">
-            <Select defaultValue="" onChange={(e) => applyPreset(e.target.value)}>
-              <option value="" disabled>انتخاب سرویس…</option>
-              {meta?.presets?.map((p: any) => <option key={p.id} value={p.id}>{p.label}</option>)}
+      <div className="mb-4 overflow-x-auto">
+        <Tabs value={tab} onChange={setTab} items={tabs} />
+      </div>
+      {tab === 'general' && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {isNew && (
+            <Field label="الگوی آماده" className="sm:col-span-2" hint="فقط فرم را پر می‌کند؛ برای سرویس جدید یکی از گزینه‌های «سفارشی» را انتخاب کنید.">
+              <Select defaultValue="" onChange={(e) => applyPreset(e.target.value)}>
+                <option value="" disabled>انتخاب سرویس…</option>
+                {meta?.presets?.map((p: any) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </Select>
+            </Field>
+          )}
+          <Field label="نام Provider" hint="هر نامی (فارسی، فاصله، …) به‌جز «/». در نام مدل‌ها: نام/مدل">
+            <Input dir="auto" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="My Provider" maxLength={64} />
+          </Field>
+          <Field label="پروتکل API" hint={adapter?.description}>
+            <Select value={form.adapter} onChange={(e) => set('adapter', e.target.value)}>
+              {meta?.adapters?.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
             </Select>
           </Field>
-        )}
-        <Field label="نام اختصاصی" hint="در نام مدل‌ها استفاده می‌شود؛ مثال: openai/gpt-4o">
-          <Input className="ltr" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="openai" />
-        </Field>
-        <Field label="Adapter" hint={adapter?.description}>
-          <Select value={form.adapter} onChange={(e) => set('adapter', e.target.value)}>
-            {meta?.adapters?.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
-          </Select>
-        </Field>
-        <Field label="Base URL" className="sm:col-span-2" hint="معمولاً به /v1 ختم می‌شود. آدرس‌های محلی فقط با فعال بودن «اجازهٔ آدرس محلی» در تنظیمات مجازند.">
-          <Input className="ltr" value={form.baseUrl} onChange={(e) => set('baseUrl', e.target.value)} placeholder="https://api.openai.com/v1" />
-        </Field>
-        {isNew && (
-          <>
-            <Field label="API Key (اختیاری)" hint="رمزنگاری‌شده ذخیره می‌شود و دیگر نمایش داده نمی‌شود.">
-              <Input className="ltr" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => set('apiKey', e.target.value)} />
-            </Field>
-            <Field label="نام کلید">
-              <Input value={form.keyLabel} onChange={(e) => set('keyLabel', e.target.value)} />
-            </Field>
-          </>
-        )}
-        <Field label="اولویت" hint="عدد کمتر = اولویت بالاتر">
-          <NumberInput value={form.priority} onChange={(v) => set('priority', v ?? 100)} min={0} />
-        </Field>
-        <Field label="وزن" hint="برای استراتژی Weighted">
-          <NumberInput value={form.weight} onChange={(v) => set('weight', v ?? 1)} min={1} />
-        </Field>
-        <Field label="محدودیت درخواست در دقیقه" hint="۰ = نامحدود">
-          <NumberInput value={form.rpmLimit} onChange={(v) => set('rpmLimit', v ?? 0)} min={0} />
-        </Field>
-        <Field label="Timeout اختصاصی (ms)" hint="۰ = استفاده از تنظیم سراسری">
-          <NumberInput value={form.timeoutMs} onChange={(v) => set('timeoutMs', v ?? 0)} min={0} />
-        </Field>
-        <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5">
-          <span className="text-sm">فعال</span>
-          <Toggle checked={form.enabled} onChange={(v) => set('enabled', v)} />
-        </div>
-        <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5">
-          <span className="text-sm">درخواست usage در Stream</span>
-          <Toggle checked={form.streamUsage} onChange={(v) => set('streamUsage', v)} />
-        </div>
-        {form.adapter === 'anthropic' && (
-          <Field label="anthropic-version" hint="پیش‌فرض 2023-06-01">
-            <Input className="ltr" value={form.anthropicVersion} onChange={(e) => set('anthropicVersion', e.target.value)} placeholder="2023-06-01" />
+          <Field label="Base URL" className="sm:col-span-2" hint="هر دامنه‌ای مجاز است. آدرس‌های محلی/LAN فقط با فعال بودن «اجازهٔ آدرس محلی» در تنظیمات.">
+            <Input className="ltr" value={form.baseUrl} onChange={(e) => set('baseUrl', e.target.value)} placeholder="https://api.example.com/v1" />
           </Field>
-        )}
-        <div className="sm:col-span-2">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="label mb-0">هدرهای اختصاصی (رمزنگاری‌شده)</span>
-            <Button size="sm" variant="ghost" icon="plus" onClick={() => setHeaders((h) => [...h, { k: '', v: '' }])}>افزودن هدر</Button>
+          {isNew && (
+            <>
+              <Field label="API Key (اختیاری)" hint="رمزنگاری‌شده ذخیره می‌شود و دیگر نمایش داده نمی‌شود. کلیدهای بیشتر را بعداً اضافه کنید.">
+                <Input className="ltr" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => set('apiKey', e.target.value)} />
+              </Field>
+              <Field label="نام کلید">
+                <Input value={form.keyLabel} onChange={(e) => set('keyLabel', e.target.value)} />
+              </Field>
+            </>
+          )}
+          <Field label="مدل پیش‌فرض" hint="برای درخواست با نام خود Provider، تست اتصال و پیام تست">
+            <Input className="ltr" value={form.defaultModel} onChange={(e) => set('defaultModel', e.target.value)} placeholder="model-id" />
+          </Field>
+          <Field label="Model IDهای دستی" hint="هر خط یک مدل؛ هنگام ذخیره اضافه می‌شوند">
+            <Textarea className="ltr min-h-[42px]" rows={2} value={form.manualModels} onChange={(e) => set('manualModels', e.target.value)} placeholder={'model-a\nmodel-b'} />
+          </Field>
+          <Field label="اولویت" hint="عدد کمتر = اولویت بالاتر">
+            <NumberInput value={form.priority} onChange={(v) => set('priority', v ?? 100)} min={0} />
+          </Field>
+          <Field label="وزن" hint="برای استراتژی Weighted">
+            <NumberInput value={form.weight} onChange={(v) => set('weight', v ?? 1)} min={1} />
+          </Field>
+          <Field label="محدودیت درخواست در دقیقه" hint="۰ = نامحدود">
+            <NumberInput value={form.rpmLimit} onChange={(v) => set('rpmLimit', v ?? 0)} min={0} />
+          </Field>
+          <Field label="Timeout اختصاصی (ms)" hint="۰ = استفاده از تنظیم سراسری">
+            <NumberInput value={form.timeoutMs} onChange={(v) => set('timeoutMs', v ?? 0)} min={0} />
+          </Field>
+          <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5">
+            <span className="text-sm">فعال</span>
+            <Toggle checked={form.enabled} onChange={(v) => set('enabled', v)} />
           </div>
-          {headers.length === 0 && <div className="text-[11px] text-muted">مثلاً HTTP-Referer برای OpenRouter یا OpenAI-Organization.</div>}
-          <div className="space-y-2">
-            {headers.map((h, i) => (
-              <div key={i} className="flex gap-2">
-                <Input className="ltr" placeholder="Header-Name" value={h.k} onChange={(e) => setHeaders((x) => x.map((y, j) => (j === i ? { ...y, k: e.target.value } : y)))} />
-                <Input className="ltr" placeholder={!isNew && provider?.headerNames.includes(h.k) ? '(بدون تغییر)' : 'value'} value={h.v} onChange={(e) => setHeaders((x) => x.map((y, j) => (j === i ? { ...y, v: e.target.value } : y)))} />
-                <IconButton icon="trash" label="حذف هدر" onClick={() => setHeaders((x) => x.filter((_, j) => j !== i))} />
-              </div>
-            ))}
+          {form.adapter === 'openai-compatible' && (
+            <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5">
+              <span className="text-sm">درخواست usage در Stream</span>
+              <Toggle checked={form.streamUsage} onChange={(v) => set('streamUsage', v)} />
+            </div>
+          )}
+        </div>
+      )}
+      {tab === 'auth' && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="روش ارسال API Key" className="sm:col-span-2" hint="پیش‌فرض پروتکل: OpenAI/Custom → Bearer، Anthropic → x-api-key">
+            <Select value={form.authStyle} onChange={(e) => set('authStyle', e.target.value)}>
+              <option value="">پیش‌فرض پروتکل</option>
+              <option value="bearer">Authorization: Bearer KEY</option>
+              <option value="header">هدر سفارشی</option>
+              <option value="query">پارامتر Query در URL</option>
+              <option value="none">بدون احراز هویت</option>
+            </Select>
+          </Field>
+          {form.authStyle === 'header' && (
+            <>
+              <Field label="نام هدر">
+                <Input className="ltr" value={form.authHeaderName} onChange={(e) => set('authHeaderName', e.target.value)} placeholder="api-key" />
+              </Field>
+              <Field label="پیشوند مقدار (اختیاری)">
+                <Input className="ltr" value={form.authPrefix} onChange={(e) => set('authPrefix', e.target.value)} placeholder="Token " />
+              </Field>
+            </>
+          )}
+          {form.authStyle === 'query' && (
+            <Field label="نام پارامتر Query">
+              <Input className="ltr" value={form.authQueryParam} onChange={(e) => set('authQueryParam', e.target.value)} placeholder="key" />
+            </Field>
+          )}
+          {form.adapter === 'anthropic' && (
+            <Field label="anthropic-version" hint="پیش‌فرض 2023-06-01">
+              <Input className="ltr" value={form.anthropicVersion} onChange={(e) => set('anthropicVersion', e.target.value)} placeholder="2023-06-01" />
+            </Field>
+          )}
+          <div className="sm:col-span-2">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="label mb-0">هدرهای اختصاصی (رمزنگاری‌شده)</span>
+              <Button size="sm" variant="ghost" icon="plus" onClick={() => setHeaders((h) => [...h, { k: '', v: '' }])}>افزودن هدر</Button>
+            </div>
+            <div className="mb-2 text-[11px] text-muted">مقادیر حساس (کلید/توکن) پس از ذخیره فقط ماسک‌شده نمایش داده می‌شوند؛ برای حفظ مقدار قبلی آن را تغییر ندهید.</div>
+            <div className="space-y-2">
+              {headers.map((h, i) => (
+                <div key={i} className="flex gap-2">
+                  <Input className="ltr" placeholder="Header-Name" value={h.k} onChange={(e) => setHeaders((x) => x.map((y, j) => (j === i ? { ...y, k: e.target.value } : y)))} />
+                  <Input className="ltr" placeholder="value" value={h.v} onFocus={() => h.secret && h.v.startsWith('••••') && setHeaders((x) => x.map((y, j) => (j === i ? { ...y, v: '', secret: false } : y)))} onChange={(e) => setHeaders((x) => x.map((y, j) => (j === i ? { ...y, v: e.target.value } : y)))} />
+                  <IconButton icon="trash" label="حذف هدر" onClick={() => setHeaders((x) => x.filter((_, j) => j !== i))} />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
-      {test && <div className={cx('mt-4 rounded-lg border px-3 py-2 text-xs', test.ok ? 'border-ok/30 bg-ok/10 text-ok' : 'border-bad/30 bg-bad/10 text-bad')}>{test.text}</div>}
-      {err && <div className="mt-4 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-xs text-bad">{err}</div>}
+      )}
+      {tab === 'advanced' && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="text-[11px] text-muted sm:col-span-2">مسیرها نسبت به Base URL هستند (مثل <span className="ltr inline-block">/v2/chat</span>). خالی = مسیر پیش‌فرض پروتکل. <span className="ltr inline-block">{'{{model}}'}</span> با شناسهٔ مدل جایگزین می‌شود.</div>
+          <Field label="مسیر Chat">
+            <Input className="ltr" value={form.pathChat} onChange={(e) => set('pathChat', e.target.value)} placeholder={form.adapter === 'anthropic' ? '/messages' : '/chat/completions'} />
+          </Field>
+          <Field label="مسیر لیست مدل‌ها" hint={isCustom ? 'خالی = دریافت خودکار غیرفعال (تست اتصال با پیام واقعی)' : undefined}>
+            <Input className="ltr" value={form.pathModels} onChange={(e) => set('pathModels', e.target.value)} placeholder="/models" />
+          </Field>
+          {form.adapter === 'openai-compatible' && (
+            <Field label="مسیر Embeddings">
+              <Input className="ltr" value={form.pathEmbeddings} onChange={(e) => set('pathEmbeddings', e.target.value)} placeholder="/embeddings" />
+            </Field>
+          )}
+          <Field label="پارامترهای پیش‌فرض بدنه (JSON)" className="sm:col-span-2" hint="به همهٔ درخواست‌ها اضافه می‌شود؛ مقادیر ارسالی کلاینت اولویت دارند.">
+            <Textarea className="ltr font-mono text-xs" rows={4} value={form.extraBody} onChange={(e) => set('extraBody', e.target.value)} placeholder={'{ "top_k": 40 }'} />
+          </Field>
+        </div>
+      )}
+      {tab === 'custom' && isCustom && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="قالب درخواست (JSON)" className="sm:col-span-2" hint={<span>Placeholderها: <span className="ltr inline-block">{(meta?.customHttp?.placeholders ?? []).map((p: string) => `{{${p}}}`).join(' ')}</span> — مقدار کامل «{'{{x}}'}» نوع واقعی (آرایه/عدد) را می‌گذارد و مقدار خالی حذف می‌شود.</span>}>
+            <Textarea className="ltr font-mono text-xs" rows={7} value={cf.requestTemplate} onChange={(e) => setC('requestTemplate', e.target.value)} />
+          </Field>
+          <div className="text-[11px] text-muted sm:col-span-2">نگاشت پاسخ با مسیر JSON (مثل <span className="ltr inline-block">output.text</span> یا <span className="ltr inline-block">choices[0].message.content</span>) — بدون اجرای کد.</div>
+          <Field label="مسیر محتوا *"><Input className="ltr" value={cf.content} onChange={(e) => setC('content', e.target.value)} placeholder="output.text" /></Field>
+          <Field label="مسیر finish reason"><Input className="ltr" value={cf.finishReason} onChange={(e) => setC('finishReason', e.target.value)} placeholder="output.stop" /></Field>
+          <Field label="مسیر توکن ورودی"><Input className="ltr" value={cf.promptTokens} onChange={(e) => setC('promptTokens', e.target.value)} placeholder="usage.input" /></Field>
+          <Field label="مسیر توکن خروجی"><Input className="ltr" value={cf.completionTokens} onChange={(e) => setC('completionTokens', e.target.value)} placeholder="usage.output" /></Field>
+          <Field label="مسیر نام مدل"><Input className="ltr" value={cf.model} onChange={(e) => setC('model', e.target.value)} placeholder="model" /></Field>
+          <Field label="مسیر خطا"><Input className="ltr" value={cf.error} onChange={(e) => setC('error', e.target.value)} placeholder="error" /></Field>
+          <Field label="لیست مدل‌ها: مسیر آرایه"><Input className="ltr" value={cf.listPath} onChange={(e) => setC('listPath', e.target.value)} placeholder="data" /></Field>
+          <Field label="لیست مدل‌ها: فیلد شناسه"><Input className="ltr" value={cf.idField} onChange={(e) => setC('idField', e.target.value)} placeholder="id" /></Field>
+          <Field label="Streaming" hint="بدون Streaming، ArshiaRouter پاسخ کامل را به SSE تبدیل می‌کند.">
+            <Select value={cf.streamMode} onChange={(e) => setC('streamMode', e.target.value)}>
+              <option value="none">غیرفعال (SSE ساختگی)</option>
+              <option value="sse">SSE (data: …)</option>
+              <option value="ndjson">NDJSON (هر خط یک JSON)</option>
+            </Select>
+          </Field>
+          {cf.streamMode !== 'none' && (
+            <>
+              <Field label="مسیر delta *"><Input className="ltr" value={cf.deltaPath} onChange={(e) => setC('deltaPath', e.target.value)} placeholder="delta.text" /></Field>
+              <Field label="مسیر finish در Stream"><Input className="ltr" value={cf.streamFinish} onChange={(e) => setC('streamFinish', e.target.value)} placeholder="done" /></Field>
+              <Field label="مقدار پایان Stream"><Input className="ltr" value={cf.doneValue} onChange={(e) => setC('doneValue', e.target.value)} placeholder="[DONE]" /></Field>
+              <Field label="مسیر توکن ورودی (Stream)"><Input className="ltr" value={cf.streamPrompt} onChange={(e) => setC('streamPrompt', e.target.value)} /></Field>
+              <Field label="مسیر توکن خروجی (Stream)"><Input className="ltr" value={cf.streamCompletion} onChange={(e) => setC('streamCompletion', e.target.value)} /></Field>
+            </>
+          )}
+        </div>
+      )}
+      {test && <div className={cx('mt-4 break-words rounded-lg border px-3 py-2 text-xs', test.ok ? 'border-ok/30 bg-ok/10 text-ok' : 'border-bad/30 bg-bad/10 text-bad')}>{test.text}</div>}
+      {err && <div className="mt-4 break-words rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-xs text-bad">{err}</div>}
     </Modal>
   );
 }
