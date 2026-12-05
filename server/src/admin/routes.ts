@@ -4,6 +4,9 @@ import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { HttpError, idParam, parseBody, requireSession } from './common.js';
 import { getAdapter, listAdapters, PRESETS } from '../adapters/registry.js';
+import { isSecretHeader, maskValue, MASK_PREFIX, validatePath } from '../adapters/common.js';
+import { validateCustomConfig, PLACEHOLDERS, DEFAULT_TEMPLATE } from '../adapters/customHttp.js';
+import type { Model, ProviderOptions } from '../types.js';
 import { validateBaseUrl, SsrfError } from '../security/ssrf.js';
 import { routerSettingsSchema, generalSettingsSchema, STRATEGIES } from '../services/settings.js';
 import { AnalyticsService, rangeFromPreset } from '../services/analytics.js';
@@ -15,7 +18,14 @@ import { sanitizeError } from '../services/modeltest.js';
 import type { GatewayRequest } from '../adapters/types.js';
 import { schemaVersion } from '../db/database.js';
 
-const providerName = z.string().trim().min(1).max(48).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'فقط حروف انگلیسی، عدد و . _ - (بدون فاصله و /)');
+// Any name (Persian, spaces, symbols…). Only `/` is reserved because public model ids are `provider/model`.
+const providerName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine((n) => !n.includes('/'), 'نام نباید شامل / باشد (شناسهٔ مدل‌ها به شکل provider/model است)')
+  .refine((n) => !/[\u0000-\u001f\u007f]/.test(n), 'نام شامل کاراکتر کنترلی است');
 const headerRecord = z
   .record(z.string().max(4000))
   .refine((h) => Object.keys(h).length <= 30, 'حداکثر ۳۰ هدر')
@@ -31,11 +41,50 @@ const providerSchema = z.object({
   rpmLimit: z.number().int().min(0).max(1_000_000).optional(),
   timeoutMs: z.number().int().min(0).max(900_000).optional(),
   headers: headerRecord.optional(),
-  options: z
-    .object({ streamUsage: z.boolean().optional(), anthropicVersion: z.string().max(40).optional(), note: z.string().max(500).optional() })
-    .optional(),
+  options: z.lazy(() => optionsSchema).optional(),
   apiKey: z.string().trim().max(4000).optional(),
   keyLabel: z.string().trim().max(60).optional()
+});
+
+const pathStr = z.string().trim().max(300).optional();
+const jsonPath = z.string().trim().max(300).optional();
+const customHttpSchema = z.object({
+  requestTemplate: z.string().max(20_000),
+  response: z.object({
+    content: z.string().trim().max(300),
+    finishReason: jsonPath,
+    promptTokens: jsonPath,
+    completionTokens: jsonPath,
+    model: jsonPath,
+    error: jsonPath
+  }),
+  models: z.object({ listPath: jsonPath, idField: jsonPath }).optional(),
+  stream: z
+    .object({
+      mode: z.enum(['none', 'sse', 'ndjson']),
+      deltaPath: jsonPath,
+      finishReasonPath: jsonPath,
+      promptTokensPath: jsonPath,
+      completionTokensPath: jsonPath,
+      doneValue: z.string().max(100).optional()
+    })
+    .optional()
+});
+const optionsSchema = z.object({
+  streamUsage: z.boolean().optional(),
+  anthropicVersion: z.string().max(40).optional(),
+  note: z.string().max(500).optional(),
+  authStyle: z.enum(['bearer', 'header', 'query', 'none']).optional(),
+  authHeaderName: z.string().trim().max(100).regex(/^[A-Za-z0-9-]*$/, 'نام هدر احراز هویت نامعتبر است').optional(),
+  authPrefix: z.string().max(40).optional(),
+  authQueryParam: z.string().trim().max(100).regex(/^[A-Za-z0-9_.-]*$/, 'نام پارامتر نامعتبر است').optional(),
+  paths: z.object({ chat: pathStr, models: pathStr, embeddings: pathStr }).optional(),
+  extraBody: z
+    .record(z.any())
+    .refine((o) => JSON.stringify(o).length <= 20_000, 'پارامترهای اضافه بیش از حد بزرگ است')
+    .optional(),
+  defaultModel: z.string().trim().max(300).optional(),
+  custom: customHttpSchema.optional()
 });
 
 const keySchema = z.object({
@@ -115,6 +164,42 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     }
   };
 
+  /** Clean + validate provider options for the given protocol. Empty strings are dropped. */
+  const checkOptions = (adapterId: string, raw: ProviderOptions | undefined): ProviderOptions => {
+    const o: any = JSON.parse(JSON.stringify(raw ?? {}));
+    for (const k of ['authHeaderName', 'authPrefix', 'authQueryParam', 'defaultModel', 'note', 'anthropicVersion']) if (o[k] === '') delete o[k];
+    if (o.paths) {
+      for (const k of Object.keys(o.paths)) {
+        if (!o.paths[k]) delete o.paths[k];
+        else {
+          const e = validatePath(o.paths[k]);
+          if (e) throw new HttpError(400, `مسیر ${k}: ${e}`);
+        }
+      }
+      if (!Object.keys(o.paths).length) delete o.paths;
+    }
+    if (o.authStyle === 'header' && !o.authHeaderName) throw new HttpError(400, 'برای احراز هویت با هدر سفارشی، نام هدر را وارد کنید');
+    if (o.authStyle === 'query' && !o.authQueryParam) throw new HttpError(400, 'برای احراز هویت با Query، نام پارامتر را وارد کنید');
+    if (o.extraBody && !Object.keys(o.extraBody).length) delete o.extraBody;
+    if (adapterId === 'custom-http') {
+      const errs = validateCustomConfig(o.custom);
+      if (errs.length) throw new HttpError(400, `تنظیمات Custom HTTP نامعتبر است: ${errs.join(' | ')}`);
+    } else delete o.custom;
+    return o;
+  };
+
+  /** Header values are encrypted at rest; values that look secret are masked before leaving the backend. */
+  const headerView = (h: Record<string, string>) =>
+    Object.entries(h).map(([name, value]) => (isSecretHeader(name, value) ? { name, value: maskValue(value), secret: true } : { name, value, secret: false }));
+
+  /** Merge submitted headers with stored ones: an empty or masked value keeps the stored secret. */
+  const mergeHeaders = (incoming: Record<string, string>, cur: Record<string, string>) => {
+    const merged: Record<string, string> = {};
+    for (const [k, v] of Object.entries(incoming)) merged[k] = (v === '' || v.startsWith(MASK_PREFIX)) && cur[k] !== undefined ? cur[k] : v;
+    for (const [k, v] of Object.entries(merged)) if (v.startsWith(MASK_PREFIX)) throw new HttpError(400, `مقدار هدر ${k} را وارد کنید`);
+    return merged;
+  };
+
   const keyView = (k: ProviderKey, p: Provider) => {
     const cid = circuitIdFor(p, k);
     const cd = engine.cooldowns.get(healthIdFor(p, k));
@@ -176,6 +261,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       rpmLimit: p.rpmLimit,
       timeoutMs: p.timeoutMs,
       headerNames: Object.keys(p.headers),
+      headers: headerView(p.headers),
       options: p.options,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -198,7 +284,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     // ---------- meta ----------
     scope.get('/api/admin/adapters', async () => ({
       adapters: listAdapters().map((a) => ({ id: a.id, label: a.label, description: a.description, defaultBaseUrl: a.defaultBaseUrl ?? null, requiresKey: a.requiresKey, supports: a.supports })),
-      presets: PRESETS
+      presets: PRESETS,
+      customHttp: { placeholders: PLACEHOLDERS, defaultTemplate: DEFAULT_TEMPLATE }
     }));
 
     scope.get('/api/admin/overview', async () => {
@@ -247,7 +334,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       if (!adapter) throw new HttpError(400, 'Adapter نامعتبر است');
       const baseUrl = checkUrl(body.baseUrl);
       if (store.getProviderByName(body.name)) throw new HttpError(409, 'Provider با این نام وجود دارد');
-      const p = store.createProvider({ ...body, baseUrl });
+      if (body.headers) mergeHeaders(body.headers, {});
+      const options = checkOptions(body.adapter, body.options);
+      const p = store.createProvider({ ...body, baseUrl, options });
       if (body.apiKey) store.createKey(p.id, { label: body.keyLabel || 'کلید اصلی', key: body.apiKey });
       logs.event('info', 'admin', `Provider "${p.name}" created`);
       return providerView(store.getProvider(p.id)!);
@@ -263,11 +352,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const patch: any = { ...body };
       if (body.baseUrl) patch.baseUrl = checkUrl(body.baseUrl);
       // headers: keep existing values for header names sent with empty value
-      if (body.headers) {
-        const merged: Record<string, string> = {};
-        for (const [k, v] of Object.entries(body.headers)) merged[k] = v === '' && cur.headers[k] ? cur.headers[k] : v;
-        patch.headers = merged;
-      }
+      if (body.headers) patch.headers = mergeHeaders(body.headers, cur.headers);
+      if (body.options !== undefined || body.adapter) patch.options = checkOptions(body.adapter ?? cur.adapter, body.options ?? cur.options);
       const p = store.updateProvider(id, patch)!;
       logs.event('info', 'admin', `Provider "${p.name}" updated`);
       return providerView(p);
@@ -287,12 +373,29 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     });
 
     scope.post('/api/admin/providers/test-draft', async (req) => {
-      const body = parseBody(z.object({ adapter: z.string(), baseUrl: z.string().max(500), apiKey: z.string().max(4000).optional(), headers: headerRecord.optional() }), req.body);
+      const body = parseBody(
+        z.object({
+          adapter: z.string(),
+          baseUrl: z.string().max(500),
+          apiKey: z.string().max(4000).optional(),
+          headers: headerRecord.optional(),
+          options: optionsSchema.optional(),
+          /** When editing an existing provider: reuse its stored key / secret headers for masked values. */
+          providerId: z.number().int().positive().optional()
+        }),
+        req.body
+      );
       if (!getAdapter(body.adapter)) throw new HttpError(400, 'Adapter نامعتبر است');
       const baseUrl = checkUrl(body.baseUrl);
+      const existing = body.providerId ? store.getProvider(body.providerId) : undefined;
+      let apiKey = body.apiKey ?? '';
+      if (!apiKey && existing) {
+        const k = store.listKeys(existing.id).find((x) => x.enabled);
+        if (k) apiKey = store.decryptKey(k);
+      }
       const draft: Provider = {
         id: 0, name: 'draft', adapter: body.adapter, baseUrl, enabled: true, priority: 0, weight: 1, rpmLimit: 0, timeoutMs: 0,
-        headers: body.headers ?? {}, options: {}, createdAt: 0, updatedAt: 0
+        headers: mergeHeaders(body.headers ?? {}, existing?.headers ?? {}), options: checkOptions(body.adapter, body.options), createdAt: 0, updatedAt: 0
       };
       const r = await healthChecker.probe(draft, null, body.apiKey ?? '');
       return { ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, modelCount: r.models.length, models: r.models.slice(0, 50).map((m) => m.id) };
@@ -339,6 +442,29 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         lastError = r.error ?? 'خطا';
       }
       throw new HttpError(502, `دریافت مدل‌ها ناموفق بود: ${lastError}`);
+    });
+
+    // Real test message through a provider (default model, a registered model or any upstream id).
+    scope.post('/api/admin/providers/:id/test-message', async (req) => {
+      const p = store.getProvider(idParam(req));
+      if (!p) throw new HttpError(404, 'Provider یافت نشد');
+      const body = parseBody(
+        z.object({
+          model: z.string().trim().max(300).optional(),
+          prompt: z.string().max(2000).optional(),
+          mode: z.enum(['chat', 'stream']).optional(),
+          maxTokens: z.number().int().min(1).max(4096).optional()
+        }).default({}),
+        req.body ?? {}
+      );
+      const upstreamId = body.model || p.options?.defaultModel || store.listModels().find((m) => m.providerId === p.id && m.enabled)?.upstreamId;
+      if (!upstreamId) throw new HttpError(400, 'مدلی مشخص نشده است (مدل پیش‌فرض یا مدل دستی تعریف کنید)');
+      const registered = store.listModels().find((m) => m.providerId === p.id && m.upstreamId === upstreamId);
+      const model: Model = registered ?? {
+        id: 0, providerId: p.id, upstreamId, displayName: null, category: 'chat', enabled: true, priority: 100, weight: 1, caps: {},
+        priceInput: null, priceOutput: null, contextLength: null, fallbackModel: null, source: 'manual', createdAt: 0, updatedAt: 0
+      } as Model;
+      return ctx.modelTests.testModel(model, { mode: body.mode ?? 'chat', prompt: body.prompt, maxTokens: body.maxTokens ?? 32 });
     });
 
     scope.get('/api/admin/providers/:id/errors', async (req) => {

@@ -467,10 +467,10 @@ export class RouterEngine {
       meta.statusCode = 200;
     };
     const respHeaders = (): Record<string, string> => ({
-      'x-arshiarouter-provider': c.provider.name,
-      'x-arshiarouter-model': c.model.upstreamId,
+      'x-arshiarouter-provider': headerSafe(c.provider.name),
+      'x-arshiarouter-model': headerSafe(c.model.upstreamId),
       'x-arshiarouter-attempts': String(meta.attempts),
-      ...(meta.comboName ? { 'x-arshiarouter-combo': meta.comboName } : {})
+      ...(meta.comboName ? { 'x-arshiarouter-combo': headerSafe(meta.comboName) } : {})
     });
     const ct = String(res.headers['content-type'] ?? '');
 
@@ -677,4 +677,9 @@ export class RouterEngine {
     }
     return { result: { kind: 'json', status: 200, body: out, headers: respHeaders(), meta } };
   }
+}
+
+/** HTTP header values must be visible ASCII: percent-encode anything else (e.g. Persian provider names). */
+function headerSafe(v: string): string {
+  return /^[\x20-\x7e]*$/.test(v) ? v : encodeURIComponent(v);
 }

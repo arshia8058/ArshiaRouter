@@ -228,7 +228,7 @@ export class Store {
   }
 
   getProviderByName(name: string): Provider | undefined {
-    const r = this.db.prepare('SELECT * FROM providers WHERE name = ?').get(name) as ProviderRow | undefined;
+    const r = this.db.prepare('SELECT * FROM providers WHERE lower(name) = lower(?)').get(name) as ProviderRow | undefined;
     return r ? this.mapProvider(r) : undefined;
   }
 
