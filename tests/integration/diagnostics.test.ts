@@ -125,4 +125,19 @@ describe('provider diagnostics (Test Connection / Models / Chat / Stream / Tools
     expect(second.status).toBe(409);
     expect((await first).status).toBe(200);
   });
+
+  it('protocol auto-detect (optional helper) uses response shape, not the name, and finds a missing /v1', async () => {
+    const cases: Array<[string, string, string, string]> = [
+      [mock.base, 'sk-x-1', 'openai-compatible', `${mock.base}/v1`],
+      [`${mock.base}/anthropic`, 'sk-ant-x', 'anthropic', `${mock.base}/anthropic/v1`],
+      [`${mock.base}/gemini`, 'AIza-x', 'gemini', `${mock.base}/gemini/v1beta`]
+    ];
+    for (const [baseUrl, apiKey, adapter, url] of cases) {
+      const r = await t.admin('POST', '/api/admin/providers/detect', { baseUrl, apiKey });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json.suggestion, `${baseUrl}: ${JSON.stringify(r.json.results)}`).toEqual({ adapter, baseUrl: url });
+    }
+    const none = await t.admin('POST', '/api/admin/providers/detect', { baseUrl: weirdUrl, apiKey: 'k' });
+    expect(none.json.suggestion).toBeNull();
+  });
 });

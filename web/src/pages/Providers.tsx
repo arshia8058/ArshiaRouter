@@ -182,6 +182,8 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
             <Badge tone="blue">{adapter?.label ?? p.adapter}</Badge>
           </div>
           <div className="ltr mt-1 truncate text-xs text-muted" title={p.baseUrl}>{p.baseUrl}</div>
+          {p.options.note && <div dir="auto" className="mt-1 text-xs text-muted">{p.options.note}</div>}
+          {p.options.note && <div dir="auto" className="mt-1 text-xs text-muted">{p.options.note}</div>}
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
             <span>اولویت: <b className="num text-fg">{fa(p.priority)}</b></span>
             <span>وزن: <b className="num text-fg">{fa(p.weight)}</b></span>
@@ -332,6 +334,7 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
     pathEmbeddings: o.paths?.embeddings ?? '',
     extraBody: o.extraBody ? JSON.stringify(o.extraBody, null, 2) : '',
     defaultModel: o.defaultModel ?? '',
+    note: o.note ?? '',
     manualModels: ''
   });
   const [cf, setCf] = useState(() =>
@@ -391,7 +394,8 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
       ...(form.authStyle === 'query' ? { authQueryParam: form.authQueryParam.trim() } : {}),
       paths: { chat: form.pathChat.trim(), models: form.pathModels.trim(), embeddings: form.pathEmbeddings.trim() },
       ...(extraBody ? { extraBody } : {}),
-      ...(form.defaultModel.trim() ? { defaultModel: form.defaultModel.trim() } : {})
+      ...(form.defaultModel.trim() ? { defaultModel: form.defaultModel.trim() } : {}),
+      ...(form.note.trim() ? { note: form.note.trim() } : {})
     };
     if (isCustom) {
       const t = (s: string) => s.trim() || undefined;
@@ -419,6 +423,28 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
         providerId: provider?.id
       });
       setTest(r.ok ? { ok: true, text: `اتصال موفق · ${r.modelCount ? `${fa(r.modelCount)} مدل` : 'درخواست واقعی پاسخ داد'} · ${ms(r.latencyMs)}` } : { ok: false, text: `${r.category ? `[${CATEGORY_LABEL[r.category] ?? r.category}] ` : ''}${r.error ?? 'ناموفق'}${r.hint ? ` — ${r.hint}` : ''}` });
+    } catch (e) {
+      setTest({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doDetect = async () => {
+    setTest(null);
+    setErr(null);
+    setBusy(true);
+    try {
+      const r = await post('/api/admin/providers/detect', { baseUrl: form.baseUrl, apiKey: form.apiKey || undefined, providerId: provider?.id });
+      if (r.suggestion) {
+        setForm((f) => ({ ...f, adapter: r.suggestion.adapter, baseUrl: r.suggestion.baseUrl }));
+        const label = meta?.adapters?.find((a: any) => a.id === r.suggestion.adapter)?.label ?? r.suggestion.adapter;
+        const hit = r.results.find((x: any) => x.ok && x.adapter === r.suggestion.adapter && x.baseUrl === r.suggestion.baseUrl);
+        setTest({ ok: true, text: `پروتکل تشخیص داده شد: ${label} · ${r.suggestion.baseUrl} · ${fa(hit?.modelCount ?? 0)} مدل (بر اساس شکل پاسخ واقعی سرور؛ قبل از ذخیره بررسی کنید)` });
+      } else {
+        const why = r.results.map((x: any) => `${x.adapter} ${x.baseUrl}: ${x.status ?? '—'}${x.category ? ` ${CATEGORY_LABEL[x.category] ?? x.category}` : ''}`).join(' | ');
+        setTest({ ok: false, text: `هیچ پروتکلی با پاسخ سرور جور نشد. پروتکل را دستی انتخاب کنید. (${why})` });
+      }
     } catch (e) {
       setTest({ ok: false, text: (e as Error).message });
     } finally {
@@ -541,9 +567,12 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
             <Input dir="auto" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="My Provider" maxLength={128} />
           </Field>
           <Field label="پروتکل API" hint={adapter?.description}>
-            <Select value={form.adapter} onChange={(e) => set('adapter', e.target.value)}>
-              {meta?.adapters?.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </Select>
+            <div className="flex gap-2">
+              <Select value={form.adapter} onChange={(e) => set('adapter', e.target.value)}>
+                {meta?.adapters?.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </Select>
+              <Button size="md" variant="secondary" loading={busy} disabled={!form.baseUrl.trim()} onClick={doDetect} title="با درخواست واقعی به Base URL، پروتکل را از روی شکل پاسخ حدس می‌زند (اختیاری)">تشخیص</Button>
+            </div>
           </Field>
           <Field label="Base URL" className="sm:col-span-2" hint="هر دامنه‌ای مجاز است. آدرس‌های محلی/LAN فقط با فعال بودن «اجازهٔ آدرس محلی» در تنظیمات.">
             <Input className="ltr" value={form.baseUrl} onChange={(e) => set('baseUrl', e.target.value)} placeholder="https://api.example.com/v1" />
@@ -563,6 +592,9 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
           </Field>
           <Field label="Model IDهای دستی" hint="هر خط یک مدل؛ هنگام ذخیره اضافه می‌شوند">
             <Textarea className="ltr min-h-[42px]" rows={2} value={form.manualModels} onChange={(e) => set('manualModels', e.target.value)} placeholder={'model-a\nmodel-b'} />
+          </Field>
+          <Field label="یادداشت / توضیحات" className="sm:col-span-2" hint="اختیاری؛ فقط در پنل نمایش داده می‌شود">
+            <Input dir="auto" value={form.note} onChange={(e) => set('note', e.target.value)} maxLength={500} placeholder="مثلاً: حساب رایگان، فقط مدل‌های چت" />
           </Field>
           <Field label="اولویت" hint="عدد کمتر = اولویت بالاتر">
             <NumberInput value={form.priority} onChange={(v) => set('priority', v ?? 100)} min={0} />

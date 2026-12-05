@@ -18,6 +18,7 @@ import { sanitizeError } from '../services/modeltest.js';
 import { diagnoseFailure, FAILURE_HINTS } from '../router/errors.js';
 import type { GatewayRequest } from '../adapters/types.js';
 import { schemaVersion } from '../db/database.js';
+import { readText } from '../services/http.js';
 
 // Any name (Persian, spaces, symbols…). Only `/` is reserved because public model ids are `provider/model`.
 const providerName = z
@@ -428,6 +429,64 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       };
       const r = await healthChecker.probe(draft, null, apiKey);
       return { ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, category: r.category ?? null, hint: r.hint ?? null, modelCount: r.models.length, models: r.models.slice(0, 50).map((m) => m.id) };
+    });
+
+    // Optional helper: guess the protocol from how the server answers (never from the name).
+    // Each candidate gets a real GET of its model-list endpoint with its native auth.
+    scope.post('/api/admin/providers/detect', async (req) => {
+      const body = parseBody(z.object({ baseUrl: z.string().max(2000), apiKey: z.string().max(4000).optional(), providerId: z.number().int().positive().optional() }), req.body);
+      const baseUrl = checkUrl(body.baseUrl);
+      const stored = body.providerId ? store.getProvider(body.providerId) : undefined;
+      let apiKey = body.apiKey ?? '';
+      if (!apiKey && stored && originOf(stored.baseUrl) === originOf(baseUrl)) {
+        const k = store.listKeys(stored.id).find((x) => x.enabled);
+        if (k) apiKey = store.decryptKey(k);
+      }
+      const candidates: Array<{ adapter: string; baseUrl: string }> = [];
+      const trimmed = baseUrl.replace(/\/+$/, '');
+      const add = (adapter: string, u: string) => {
+        if (!candidates.some((c) => c.adapter === adapter && c.baseUrl === u)) candidates.push({ adapter, baseUrl: u });
+      };
+      for (const a of ['openai-compatible', 'anthropic', 'gemini']) {
+        add(a, trimmed);
+        if (a === 'gemini' && !/\/v1(beta|alpha)?$/.test(trimmed)) add(a, `${trimmed}/v1beta`);
+        if (a !== 'gemini' && !/\/v\d+$/.test(trimmed)) add(a, `${trimmed}/v1`);
+      }
+      // Evidence is the protocol's own response shape, not just "some list parsed":
+      //   Gemini   → { models: [{ name: "models/…" }] }
+      //   Anthropic→ { data: [{ type: "model", id }] } (answers x-api-key + anthropic-version)
+      //   OpenAI   → { data: [{ id, object: "model" }] } (answers Authorization: Bearer)
+      const shapeOk = (adapter: string, j: any): boolean => {
+        if (adapter === 'gemini') return Array.isArray(j?.models) && j.models.some((m: any) => typeof m?.name === 'string' && m.name.startsWith('models/'));
+        if (adapter === 'anthropic') return Array.isArray(j?.data) && j.data.some((m: any) => m?.type === 'model' && typeof m?.id === 'string');
+        return Array.isArray(j?.data) && j.data.some((m: any) => typeof m?.id === 'string') && !j.data.every((m: any) => m?.type === 'model' && !m?.object);
+      };
+      const results = [];
+      for (const c of candidates) {
+        const draft: Provider = { id: 0, name: 'detect', adapter: c.adapter, baseUrl: c.baseUrl, enabled: true, priority: 0, weight: 1, rpmLimit: 0, timeoutMs: 15_000, headers: {}, options: {}, createdAt: 0, updatedAt: 0 };
+        const adapter = getAdapter(c.adapter)!;
+        const t0 = Date.now();
+        try {
+          const res = await ctx.http.send(adapter.buildListModels(draft, apiKey), { headersTimeoutMs: 15_000, bodyTimeoutMs: 15_000 });
+          const text = await readText(res.body, 4 * 1024 * 1024);
+          let j: any = null;
+          try {
+            j = JSON.parse(text);
+          } catch {
+            /* not json */
+          }
+          const ok = res.status >= 200 && res.status < 300 && shapeOk(c.adapter, j);
+          const category = ok ? null : diagnoseFailure({ status: res.status, message: text.slice(0, 300), stage: 'models', contentType: String(res.headers['content-type'] ?? '') });
+          const models = ok ? adapter.parseListModels(j, draft) : [];
+          results.push({ adapter: c.adapter, baseUrl: c.baseUrl, ok, status: res.status, latencyMs: Date.now() - t0, modelCount: models.length, category, sample: models.slice(0, 5).map((m) => m.id) });
+        } catch (e) {
+          const msg = (e as Error).message;
+          results.push({ adapter: c.adapter, baseUrl: c.baseUrl, ok: false, status: null, latencyMs: Date.now() - t0, modelCount: 0, category: diagnoseFailure({ status: null, message: `${(e as any).code ?? ''} ${msg}`, stage: 'models' }), sample: [] });
+        }
+      }
+      const order = ['gemini', 'anthropic', 'openai-compatible'];
+      const suggestion = results.filter((r) => r.ok).sort((a, b) => order.indexOf(a.adapter) - order.indexOf(b.adapter))[0] ?? null;
+      return { suggestion: suggestion ? { adapter: suggestion.adapter, baseUrl: suggestion.baseUrl } : null, results };
     });
 
     scope.post('/api/admin/providers/:id/test', async (req) => {
