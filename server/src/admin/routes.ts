@@ -247,6 +247,14 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     return 'healthy';
   };
 
+  const originOf = (u: string) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return u;
+    }
+  };
+
   const lastTestOf = (id: number) => {
     try {
       const raw = settings.getState(`provider-test:${id}`);
@@ -356,13 +364,20 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
 
     scope.put('/api/admin/providers/:id', async (req) => {
       const id = idParam(req);
-      const body = parseBody(providerSchema.partial().omit({ apiKey: true, keyLabel: true }), req.body);
+      const body = parseBody(providerSchema.partial().omit({ apiKey: true, keyLabel: true }).extend({ confirmKeyTransfer: z.boolean().optional() }), req.body);
       const cur = store.getProvider(id);
       if (!cur) throw new HttpError(404, 'Provider یافت نشد');
       if (body.adapter && !getAdapter(body.adapter)) throw new HttpError(400, 'Adapter نامعتبر است');
       if (body.name && body.name !== cur.name && store.getProviderByName(body.name)) throw new HttpError(409, 'Provider با این نام وجود دارد');
       const patch: any = { ...body };
+      delete patch.confirmKeyTransfer;
       if (body.baseUrl) patch.baseUrl = checkUrl(body.baseUrl);
+      // Moving a provider's stored API keys / secret headers to a different host must be explicit:
+      // otherwise a hijacked admin session could re-point a provider and harvest its key.
+      if (patch.baseUrl && originOf(patch.baseUrl) !== originOf(cur.baseUrl) && !body.confirmKeyTransfer) {
+        const hasSecrets = store.listKeys(cur.id).length > 0 || Object.entries(cur.headers).some(([k, v]) => isSecretHeader(k, v));
+        if (hasSecrets) throw Object.assign(new HttpError(409, `آدرس به میزبان دیگری (${originOf(patch.baseUrl)}) تغییر کرده است؛ کلیدهای ذخیره‌شده به آن ارسال خواهند شد. برای ادامه تأیید کنید.`), { code: 'confirm_key_transfer' });
+      }
       // headers: keep existing values for header names sent with empty value
       if (body.headers) patch.headers = mergeHeaders(body.headers, cur.headers);
       if (body.options !== undefined || body.adapter) patch.options = checkOptions(body.adapter ?? cur.adapter, body.options ?? cur.options);
@@ -399,7 +414,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       );
       if (!getAdapter(body.adapter)) throw new HttpError(400, 'Adapter نامعتبر است');
       const baseUrl = checkUrl(body.baseUrl);
-      const existing = body.providerId ? store.getProvider(body.providerId) : undefined;
+      const stored = body.providerId ? store.getProvider(body.providerId) : undefined;
+      // stored secrets are only reused against the provider's own origin (no key exfiltration via a draft URL)
+      const existing = stored && originOf(stored.baseUrl) === originOf(baseUrl) ? stored : undefined;
       let apiKey = body.apiKey ?? '';
       if (!apiKey && existing) {
         const k = store.listKeys(existing.id).find((x) => x.enabled);

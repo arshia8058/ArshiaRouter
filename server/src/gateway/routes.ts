@@ -62,11 +62,20 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       }
     });
 
+    // Repeated invalid/missing API keys from one IP are throttled (key-guessing / misconfigured client loops).
+    const AUTH_FAIL_LIMIT = 60;
     const authenticate = (req: FastifyRequest, model: string | null): { ok: true; key: ApiKey | null } | { ok: false; status: number; code: string; message: string; retryAfter?: number } => {
       const secret = bearer(req);
       if (!settings.general.requireApiKey && !secret) return { ok: true, key: null };
+      const failKey = `gf:${req.ip}`;
+      if (ctx.ipLimiter.count(failKey) >= AUTH_FAIL_LIMIT) {
+        return { ok: false, status: 429, code: 'too_many_auth_failures', message: 'Too many requests with an invalid API key from this IP address. Try again in a minute.', retryAfter: 60 };
+      }
       const r = apiKeys.check(secret, model);
-      if (!r.ok) return r;
+      if (!r.ok) {
+        if (r.status === 401) ctx.ipLimiter.hit(failKey);
+        return r;
+      }
       return { ok: true, key: r.key };
     };
 
@@ -96,7 +105,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
     for (const prefix of GATEWAY_PREFIXES) {
       scope.get(`${prefix}/models`, async (req, reply) => {
         const auth = authenticate(req, null);
-        if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
+        if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code, auth.retryAfter ? { 'retry-after': String(auth.retryAfter) } : {});
         return { object: 'list', data: modelList(auth.key) };
       });
 

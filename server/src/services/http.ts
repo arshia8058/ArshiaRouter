@@ -1,7 +1,7 @@
 import { Agent, request } from 'undici';
 import type { Dispatcher } from 'undici';
 import net from 'node:net';
-import { createSafeLookup, isPrivateAddress, SsrfError } from '../security/ssrf.js';
+import { createSafeLookup, isAlwaysBlockedAddress, isPrivateAddress, SsrfError } from '../security/ssrf.js';
 import type { UpstreamHttpRequest } from '../adapters/types.js';
 
 export interface HttpOptions {
@@ -50,7 +50,7 @@ export class HttpClient {
   async send(req: UpstreamHttpRequest, opts: HttpOptions): Promise<HttpResponse> {
     // IP literals bypass DNS lookup, so check them here (hostnames are checked in the safe lookup)
     const host = new URL(req.url).hostname.replace(/^\[|\]$/g, '');
-    if (net.isIP(host) && !this.allowPrivate() && isPrivateAddress(host)) {
+    if (net.isIP(host) && (isAlwaysBlockedAddress(host) || (!this.allowPrivate() && isPrivateAddress(host)))) {
       const e = new SsrfError(`Blocked connection to private address ${host}`) as SsrfError & { code: string };
       e.code = 'ESSRF';
       throw e;

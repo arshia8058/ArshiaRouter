@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { del, post, put } from '../lib/api';
+import type { ApiError } from '../lib/api';
 import { ago, dateTime, fa, ms } from '../lib/format';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, Select, StatusDot, Tabs, Textarea, Toggle, useConfirm, useToast, cx } from '../components/ui';
 import { STATUS_LABEL } from './Dashboard';
@@ -304,6 +305,7 @@ const SAMPLE_CUSTOM = {
 
 function ProviderModal({ provider, meta, onClose, onSaved }: { provider: ProviderView | null; meta: any; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const confirm = useConfirm();
   const isNew = !provider;
   const o = provider?.options ?? {};
   const c = o.custom;
@@ -461,7 +463,15 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
           body.keyLabel = form.keyLabel || 'کلید اصلی';
         }
         id = (await post('/api/admin/providers', body)).id;
-      } else await put(`/api/admin/providers/${provider!.id}`, body);
+      } else {
+        try {
+          await put(`/api/admin/providers/${provider!.id}`, body);
+        } catch (e) {
+          if ((e as ApiError).code !== 'confirm_key_transfer') throw e;
+          if (!(await confirm({ title: 'انتقال کلیدها به میزبان جدید', message: (e as Error).message, confirmText: 'بله، ذخیره کن', danger: true }))) return;
+          await put(`/api/admin/providers/${provider!.id}`, { ...body, confirmKeyTransfer: true });
+        }
+      }
       const manual = form.manualModels.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
       let added = 0;
       for (const m of manual) {
