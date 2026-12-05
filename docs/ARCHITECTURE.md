@@ -252,3 +252,14 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
   - انتخاب: `DB_DRIVER=auto|node|sqljs`. همهٔ تست‌ها روی هر دو درایور اجرا می‌شوند (`npm run test:all`).
 - **سازگاری هاست**: `PORT` غیرعددی = مسیر سوکت؛ `BASE_PATH` با `rewriteUrl` در Fastify حذف می‌شود (درخواست‌های بدون پیشوند هم پذیرفته می‌شوند، برای هاست‌هایی که خودشان پیشوند را حذف می‌کنند)، `index.html` با `<meta name="arshia-base">` سرو می‌شود و کلاینت پنل همهٔ فراخوانی‌های API را با آن پیشوند می‌زند؛ مسیر کوکی نشست = `BASE_PATH/`. `TRUST_PROXY` پیش‌فرض `loopback` است.
 - **CI** (`.github/workflows/release.yml`): با push تگ `v*` → تست روی Node 20 و 22 (و sql.js اجباری روی 22) → ساخت ZIP → تست دود ZIP واقعی (`scripts/smoke-release.mjs`) روی Node 20/sql.js، 22/node:sqlite و 22/sql.js → ضمیمه به GitHub Release.
+
+---
+
+## ۴. نسخهٔ 1.1 — Combo Models، Model Testing و پنل جدید
+
+- **مهاجرت ۲ دیتابیس** (`db/database.ts`): جدول‌های `combos`، `combo_runs` (تاریخچهٔ اجرای هر Combo با مسیر کامل تلاش‌ها `trail`) و `model_tests` (نتیجهٔ تست‌های واقعی)، ستون‌های `test_status / test_at / test_latency_ms / test_error` روی `models` و `combo_id` روی `request_logs`.
+- **Combo در Resolver** (`router/resolver.ts`): نام Combo قبل از Alias بررسی می‌شود؛ هر مدل Combo یک step جدا با `comboIndex` و استراتژی `priority` است و زنجیرهٔ fallback_model مدل‌ها برای Combo اعمال نمی‌شود (ترتیب Combo صریح است).
+- **Engine** (`router/engine.ts`): Retry و Timeout اختصاصی Combo، سیاست Failover (`default` / `any` = عبور از خطای 4xx / `none` = فقط step اول)، سقف تلاش برابر تعداد کاندیداها × (Retry+1) تا حداکثر ۱۰۰، ثبت `trail` هر تلاش در `ExecMeta`، هدر `x-arshiarouter-combo`. پیام خطای upstream پیش از ارسال به کلاینت با `redact` پاک می‌شود.
+- **Model Testing** (`services/modeltest.ts`): درخواست مستقیم با Adapter و کلید Provider (بدون Planner)، اعتبارسنجی شکل پاسخ (choices / embedding / chunkهای SSE)، `sanitizeError` (حذف خود کلید و هر رشتهٔ شبیه کلید)، اجرای گروهی با هم‌زمانی محدود.
+- **نگهداری** (`services/maintenance.ts`): پاک‌سازی ساعتی و بلافاصله پس از تغییر تنظیمات نگهداری برای `request_logs`، `combo_runs`، `model_tests` و `events`.
+- **پنل**: صفحات `Combos.tsx` و `ModelTesting.tsx`؛ مسیریابی به تب «Router و Routing» در تنظیمات و تاریخچهٔ درخواست‌ها به صفحهٔ گزارش‌ها منتقل شد (لینک‌های قدیمی `#/router` و `#/requests` همچنان کار می‌کنند). تم تیرهٔ خنثی با رنگ تأکیدی نارنجی و Sidebar گروه‌بندی‌شده با الهام از 9Router — بدون کپی کد.

@@ -18,6 +18,8 @@
 - [راه‌اندازی اولیه](#راهاندازی-اولیه)
 - [افزودن Provider](#افزودن-provider)
 - [افزودن مدل و Alias](#افزودن-مدل-و-alias)
+- [تست مدل‌ها (Model Testing)](#تست-مدلها-model-testing)
+- [Combo Models](#combo-models)
 - [ساخت API Key](#ساخت-api-key)
 - [نحوهٔ استفاده از API](#نحوهٔ-استفاده-از-api)
 - [مسیریابی و Failover](#مسیریابی-و-failover)
@@ -35,7 +37,7 @@
 **API Gateway سازگار با OpenAI**
 - `POST /v1/chat/completions` با **Streaming واقعی (SSE)** بدون بافر؛ chunkها به محض رسیدن ارسال می‌شوند
 - `POST /v1/completions`، `/v1/embeddings`، `/v1/responses`، `/v1/images/generations`، `/v1/audio/speech`، `/v1/audio/transcriptions`، `/v1/audio/translations` (برای Adapterهایی که پشتیبانی می‌کنند)
-- `GET /v1/models`، `GET /v1/models/{id}`، `GET /v1/health`
+- `GET /v1/models` (مدل‌ها، Aliasها و Comboها)، `GET /v1/models/{id}`، `GET /health` و `GET /v1/health`
 - خطاها در فرمت استاندارد OpenAI؛ کلید اصلی Provider هرگز به کلاینت نمی‌رسد
 
 **Providerها (معماری Adapter)**
@@ -49,7 +51,21 @@
 - نام یکسان در چند Provider (Router بینشان انتخاب می‌کند)، نام نمایشی دوم
 - دسته‌بندی، اولویت، وزن، قیمت ورودی/خروجی، طول Context، قابلیت‌ها (Streaming، Tools، Vision، JSON، Reasoning)
 - مدل جایگزین (Fallback Model) و **Alias** مثل `gpt-6 → provider-a/model-x` با زنجیرهٔ چندمرحله‌ای
-- تست مدل از داخل پنل
+- فقط مدل‌هایی که خود Provider در `/v1/models` (یا معادل Adapter) گزارش می‌کند + افزودن دستی؛ هیچ مدل ساختگی نمایش داده نمی‌شود
+- Refresh فهرست مدل‌ها و «همگام‌سازی کامل» (حذف مدل‌های خودکاری که Provider دیگر گزارش نمی‌کند)
+- وضعیت **دسترسی واقعی** هر مدل (در دسترس / پاسخ نامعتبر / خطا / تست‌نشده) بر اساس آخرین تست واقعی
+
+**Model Testing (صفحهٔ اختصاصی)**
+- ارسال درخواست واقعی مستقیم به Provider هر مدل (بدون Fallback)، تکی یا گروهی (تا ۲۰۰ مدل، ۳ هم‌زمان)
+- حالت‌های چت، چت Stream (بررسی SSE) و Embedding؛ متن و حداکثر توکن دلخواه
+- بررسی صحت پاسخ، زمان پاسخ و اولین بایت، وضعیت HTTP، متن خطای API (پاک‌شده از اطلاعات حساس)، Token Usage و مدل پاسخ‌دهنده
+- تاریخچهٔ ماندگار تست‌ها با فیلتر نتیجه، Provider و جست‌وجو
+
+**Combo Models (صفحهٔ اختصاصی)**
+- یک نام واحد برای فهرست مرتب مدل‌ها از Providerهای مختلف: مدل اصلی + مدل‌های جایگزین
+- Retry و Timeout اختصاصی هر Combo و سه سیاست Failover (استاندارد / هر خطا / بدون Failover)
+- قابل فراخوانی با `model: "<نام Combo>"` در `/v1/chat/completions` (و سایر Endpointها)، نمایش در `/v1/models`
+- تست Combo از پنل با نمایش مدل نهایی و مسیر کامل تلاش‌ها؛ تاریخچهٔ ماندگار اجرای هر Combo (API و تست)
 
 **موتور مسیریابی**
 - استراتژی‌ها: اولویت، Round Robin، وزنی، کمترین تأخیر، کمترین هزینه، بر اساس سلامت
@@ -63,14 +79,17 @@
 **کلیدهای API کاربران**
 - نام، وضعیت، تاریخ ساخت/انقضا، سقف درخواست در دقیقه و روز، سقف مصرف توکن، مدل‌های مجاز (با الگوی `*` و `provider/*`)
 - لغو، فعال‌سازی دوباره، ساخت مجدد، صفر کردن مصرف
+- آمار مصرف هر کلید (درخواست، موفقیت، توکن، تأخیر، نمودار و مدل‌ها) از روی درخواست‌های واقعی
 - ذخیرهٔ hash شده؛ کلید فقط یک‌بار هنگام ساخت نمایش داده می‌شود
 
 **پنل مدیریت**
 - فارسی، RTL، تم تیره و روشن، موبایل و دسکتاپ
-- صفحات: داشبورد، Providerها، مدل‌ها، مسیریابی، کلیدهای API، درخواست‌ها، آمار، گزارش‌ها، تنظیمات
+- طراحی تیره و مینیمال با الهام از 9Router (Sidebar گروه‌بندی‌شده، کارت‌ها، جدول‌ها، نمودارها) با هویت مستقل ArshiaRouter
+- صفحات: داشبورد، Providerها، مدل‌ها (+ Aliasها)، Combo Models، تست مدل‌ها، کلیدهای API، مصرف و آمار، گزارش‌ها (درخواست‌ها + رخدادها)، تنظیمات (عمومی، Router، امنیت، سیستم و پشتیبان)
+- وضعیت زندهٔ Router در Sidebar (به‌روزرسانی دوره‌ای فقط وقتی تب دیده می‌شود)
 - نمودارهای سبک SVG، جداول قابل فیلتر و جست‌وجو، Modalهای استاندارد
 
-**آمار و Logging** — زمان، مدل درخواستی و نهایی، Provider و کلید، توکن ورودی/خروجی، زمان پاسخ و اولین بایت، وضعیت، Retry، Fallback، کلید API، خطا و هزینهٔ تخمینی. **محتوای پیام‌ها ذخیره نمی‌شود.**
+**آمار و Logging** — زمان، مدل درخواستی و نهایی، Combo، Provider و کلید، توکن ورودی/خروجی، زمان پاسخ و اولین بایت، وضعیت، Retry، Fallback، کلید API، خطا و هزینهٔ تخمینی. **محتوای پیام‌ها ذخیره نمی‌شود.**
 
 **پایداری** — مصرف حافظهٔ کم، Connection Pool با keep-alive، نوشتن دسته‌ای لاگ‌ها، Graceful Shutdown، پاک‌سازی خودکار داده‌های قدیمی، Backup/Restore.
 
@@ -159,7 +178,7 @@ README-INSTALL.md راهنمای کوتاه نصب
 ```bash
 mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
 # فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
-unzip ArshiaRouter-v1.0.1.zip
+unzip ArshiaRouter-v1.1.0.zip
 node index.js                 # پورت پیش‌فرض 3000
 PORT=8080 node index.js       # پورت دلخواه
 ```
@@ -296,6 +315,65 @@ gpt-6  →  provider-a/model-x  →  provider-b/model-y
 
 مقصد اول ابتدا امتحان می‌شود و بقیه به ترتیب Fallback هستند. هر مقصد می‌تواند `provider/model`، نام مدل یا Alias دیگری باشد. برای هر Alias می‌توان استراتژی اختصاصی تعیین کرد.
 
+**Refresh مدل‌ها:** پنل → مدل‌ها → «Refresh مدل‌ها» فهرست را دوباره از `/v1/models` همهٔ Providerهای فعال می‌خواند و مدل‌های جدید را اضافه می‌کند. «همگام‌سازی کامل» علاوه بر آن مدل‌های **خودکاری** را که Provider دیگر گزارش نمی‌کند حذف می‌کند (مدل‌های دستی دست نمی‌خورند). ستون «دسترسی» نتیجهٔ آخرین تست واقعی هر مدل است.
+
+---
+
+## تست مدل‌ها (Model Testing)
+
+پنل → **تست مدل‌ها**:
+
+1. یک یا چند مدل را انتخاب کنید (یا در صفحهٔ مدل‌ها دکمهٔ ▶ کنار هر مدل یا «تست دسترسی» برای انتخاب‌شده‌ها).
+2. نوع درخواست: خودکار، چت، چت Stream یا Embedding؛ در صورت نیاز متن آزمایشی و حداکثر توکن.
+3. «تست» را بزنید. برای هر مدل یک **درخواست واقعی** مستقیماً به همان Provider (با اولین کلید فعال آن) ارسال می‌شود؛ مسیریابی و Fallback در تست دخالت ندارند.
+
+نتیجه شامل این موارد است و در تاریخچه ذخیره می‌شود:
+
+| فیلد | توضیح |
+|---|---|
+| نتیجه | موفق (HTTP 2xx و پاسخ معتبر) / پاسخ نامعتبر (مثلاً `choices` یا embedding خالی) / ناموفق |
+| وضعیت HTTP | کد واقعی پاسخ Provider |
+| زمان پاسخ / اولین بایت | میلی‌ثانیه |
+| خطای API | پیام خطای Provider؛ کلید و هر رشتهٔ شبیه کلید پیش از نمایش/ذخیره حذف می‌شود |
+| Token Usage | فقط اگر Provider گزارش کند |
+| مدل پاسخ‌دهنده | فیلد `model` پاسخ |
+
+تست‌ها اعتبار حساب Provider شما را مصرف می‌کنند. تاریخچهٔ تست‌ها طبق «مدت نگهداری تاریخچه» پاک‌سازی می‌شود.
+
+---
+
+## Combo Models
+
+Combo یک نام است که پشت آن فهرستی **مرتب** از مدل‌ها قرار دارد؛ اولی مدل اصلی و بقیه جایگزین‌ها هستند:
+
+```
+Combo: smart
+  1. openai/gpt-4o           (اصلی)
+  2. openrouter/claude-3.5   (جایگزین ۱)
+  3. groq/llama-3.1-70b      (جایگزین ۲)
+```
+
+**ساخت:** پنل → **Combo Models** → «Combo جدید» → نام (حروف انگلیسی، عدد، `. _ - :`)، مدل‌ها به ترتیب اولویت (از مدل‌های فعال یا Aliasها؛ با دکمه‌های بالا/پایین مرتب کنید)، و در صورت نیاز:
+
+- **Retry روی هر مدل:** تعداد تلاش دوباره روی همان مدل برای خطاهای موقت (خالی = پیش‌فرض Router)
+- **Timeout هر تلاش:** حداکثر انتظار تا دریافت هدر پاسخ (خالی = پیش‌فرض Provider/Router)
+- **سیاست Failover:**
+  - *استاندارد*: روی Timeout، 5xx، 429، اتمام اعتبار، خطای کلید و 404 به مدل بعدی می‌رود؛ خطای 4xx درخواست متوقف می‌شود
+  - *هر خطا*: حتی روی 4xx (مثلاً context بیش از حد برای یک مدل) مدل بعدی امتحان می‌شود
+  - *بدون Failover*: فقط مدل اصلی (با Retry و کلیدهای همان Provider)
+
+**استفاده:** نام Combo را به‌جای نام مدل بفرستید:
+
+```bash
+curl http://localhost:3000/v1/chat/completions \
+  -H "Authorization: Bearer ar-YOUR_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"smart","messages":[{"role":"user","content":"سلام"}]}'
+```
+
+هدرهای `x-arshiarouter-combo`، `x-arshiarouter-provider` و `x-arshiarouter-model` مدل نهایی را نشان می‌دهند. Comboهای فعال در `GET /v1/models` با `owned_by: "arshiarouter-combo"` فهرست می‌شوند. محدودیت «مدل‌های مجاز» کلیدهای API روی نام Combo اعمال می‌شود.
+
+**تست و تاریخچه:** دکمهٔ «تست» یک درخواست واقعی از همان مسیر `/v1/chat/completions` اجرا می‌کند و مدل نهایی، تعداد تلاش‌ها و مسیر کامل (هر Provider/مدل با کد و زمان) را نشان می‌دهد. همهٔ اجراها (API و تست) در «تاریخچهٔ اجرای Comboها» با فیلتر Combo، نتیجه و منبع ذخیره می‌شوند. در Streaming، تغییر مدل فقط تا پیش از ارسال اولین بایت ممکن است.
+
 ---
 
 ## ساخت API Key
@@ -353,7 +431,16 @@ console.log(r.choices[0].message.content);
 
 ابزارهایی که «OpenAI-compatible base URL» می‌پذیرند (Cursor، Continue، Cline، Open WebUI، LibreChat و …) با همین آدرس و کلید کار می‌کنند.
 
-**هدرهای پاسخ:** `x-arshiarouter-provider`، `x-arshiarouter-model`، `x-arshiarouter-attempts`.
+**هدرهای پاسخ:** `x-arshiarouter-provider`، `x-arshiarouter-model`، `x-arshiarouter-attempts` و برای Comboها `x-arshiarouter-combo`.
+
+**سلامت سرویس:** `GET /health` (یا `/v1/health`) بدون کلید: `{"status":"ok|degraded|down|no_providers", ...}`.
+
+**Embeddings:**
+
+```bash
+curl http://localhost:3000/v1/embeddings -H "Authorization: Bearer ar-YOUR_KEY" \
+  -H "Content-Type: application/json" -d '{"model":"openai/text-embedding-3-small","input":"سلام"}'
+```
 
 **کدهای خطای رایج:**
 
@@ -361,7 +448,8 @@ console.log(r.choices[0].message.content);
 |---|---|---|
 | 401 | `missing_api_key` / `invalid_api_key` / `api_key_revoked` / `api_key_expired` | مشکل کلید |
 | 403 | `model_not_allowed` | مدل برای این کلید مجاز نیست |
-| 404 | `model_not_found` | مدل یا Alias تعریف نشده |
+| 404 | `model_not_found` | مدل، Alias یا Combo تعریف نشده (یا Combo غیرفعال است) |
+| 400 | `streaming_disabled` | Streaming در تنظیمات Router خاموش است |
 | 429 | `rate_limit_exceeded` / `daily_limit_exceeded` / `usage_limit_exceeded` | محدودیت کلید |
 | 400 | `upstream_invalid_request` | درخواست نامعتبر از نظر Provider (بدون Failover) |
 | 502/503/504 | `all_providers_failed` / `no_available_provider` | همهٔ مسیرها ناموفق یا در دسترس نیستند |
@@ -372,7 +460,7 @@ console.log(r.choices[0].message.content);
 
 برای هر درخواست:
 
-1. **Resolve:** Alias → `provider/model` → نام مدل در همهٔ Providerها → عبور مستقیم به `provider/هر-مدلی` (اگر Provider وجود داشته باشد) → زنجیرهٔ مدل‌های جایگزین.
+1. **Resolve:** Combo → Alias → `provider/model` → نام مدل در همهٔ Providerها → عبور مستقیم به `provider/هر-مدلی` (اگر Provider وجود داشته باشد) → زنجیرهٔ مدل‌های جایگزین.
 2. **Plan:** حذف کاندیداهای غیرفعال، دارای Circuit باز، در حال استراحت (429/quota)، با سقف RPM پر یا ناسازگار؛ مرتب‌سازی بر اساس استراتژی.
 3. **Execute:** امتحان کاندیداها به ترتیب، Retry روی خطاهای موقت، Failover روی خطاهای قابل جابه‌جایی.
 
@@ -387,7 +475,7 @@ console.log(r.choices[0].message.content);
 
 - مدل با پیشوند `provider/` به Provider دیگری منتقل نمی‌شود (ولی بین کلیدهای همان Provider و مدل جایگزین Failover دارد).
 - در Streaming، Failover فقط تا پیش از ارسال اولین بایت ممکن است؛ اگر Stream وسط کار قطع شود، یک رویداد خطای SSE با کد `stream_interrupted` ارسال می‌شود.
-- همهٔ پارامترها در پنل → **مسیریابی** قابل تنظیم‌اند. «پیش‌نمایش مسیر» ترتیب دقیق کاندیداها و دلیل کنار گذاشتن هرکدام را نشان می‌دهد.
+- همهٔ پارامترها در پنل → **تنظیمات → Router و Routing** قابل تنظیم‌اند. «پیش‌نمایش مسیر» ترتیب دقیق کاندیداها و دلیل کنار گذاشتن هرکدام را نشان می‌دهد.
 
 ---
 
@@ -395,12 +483,12 @@ console.log(r.choices[0].message.content);
 
 پنل → **تنظیمات**:
 
-- **عمومی:** نام نمونه، الزام کلید API، اجازهٔ آدرس‌های محلی، مدت نگهداری تاریخچه و گزارش‌ها، مدت اعتبار نشست، محدودیت درخواست پنل و `/v1` به ازای IP، حداکثر حجم درخواست (پس از راه‌اندازی مجدد)، Originهای مجاز CORS
+- **عمومی و دسترسی:** نام نمونه، الزام کلید API، اجازهٔ آدرس‌های محلی، مدت نگهداری تاریخچه (درخواست‌ها، اجرای Comboها و تست مدل‌ها؛ هر ساعت و بلافاصله پس از تغییر پاک‌سازی می‌شود) و گزارش‌ها، مدت اعتبار نشست، محدودیت درخواست پنل و `/v1` به ازای IP، حداکثر حجم درخواست (پس از راه‌اندازی مجدد)، Originهای مجاز CORS
+- **Router و Routing:** استراتژی پیش‌فرض Routing، **مدل پیش‌فرض** (برای درخواست‌های بدون `model` یا با `default`/`auto`؛ می‌تواند Combo باشد)، روشن/خاموش کردن **Streaming**، Retry، Timeout (اتصال، پاسخ، سکوت Stream)، Circuit Breaker، زمان‌های استراحت، بررسی سلامت، پیش‌نمایش مسیر و وضعیت زندهٔ کاندیداها
 - **امنیت حساب:** تغییر رمز (سایر نشست‌ها بسته می‌شوند)، مشاهده و بستن نشست‌ها
-- **اطلاعات سیستم:** نسخه، حافظه، حجم دیتابیس، پاک‌سازی دستی داده‌های قدیمی
+- **سیستم و پشتیبان — اطلاعات سیستم:** نسخه، حافظه، حجم دیتابیس، پاک‌سازی دستی داده‌های قدیمی
 - **پشتیبان‌گیری و بازیابی**
 
-پنل → **مسیریابی**: استراتژی، Retry، Timeout، Circuit Breaker، زمان‌های استراحت، فاصلهٔ بررسی سلامت.
 
 ---
 
@@ -464,11 +552,12 @@ npm run test:all    # همهٔ تست‌ها یک بار با sql.js و یک ب�
 npm run dev:web     # اجرای پنل در حالت توسعه (proxy به سرور روی پورت 3000)
 npm run package     # ساخت release/ArshiaRouter-v<version>.zip
 node scripts/smoke-release.mjs   # تست ZIP واقعی: Extract در پوشهٔ خالی، اجرا بدون node_modules، setup، چت، Restart
+python3 tests/ui/ui_check.py     # (پس از npm run build) همهٔ صفحات در Chromium بی‌سر در عرض 390 و 1366: بدون خطای کنسول و اسکرول افقی + اسکرین‌شات
 ```
 
 **انتشار نسخه:** نسخه را در `package.json` بالا ببرید، commit کنید و تگ `vX.Y.Z` را push کنید. GitHub Actions (`.github/workflows/release.yml`) تست‌ها را روی Node 20 و 22 اجرا می‌کند، ZIP را می‌سازد، آن را روی Node 20 (sql.js) و 22 (node:sqlite و sql.js) تست می‌کند و به Release همان تگ ضمیمه می‌کند.
 
-تست‌ها یک سرور upstream شبیه‌سازی‌شدهٔ سازگار با OpenAI/Anthropic راه می‌اندازند و Streaming، Failover، Retry، Circuit Breaker، Timeout، کلیدهای API و محدودیت‌ها، هم‌زمانی، ماندگاری پس از Restart، Backup/Restore، امنیت (CSRF، Brute Force، SSRF، SQL Injection) و Adapter Anthropic را بررسی می‌کنند.
+تست‌ها یک سرور upstream شبیه‌سازی‌شدهٔ سازگار با OpenAI/Anthropic راه می‌اندازند و Combo (Failover، Retry، Timeout، سیاست‌ها، Stream، تاریخچه)، تست واقعی مدل‌ها، Streaming، Failover، Retry، Circuit Breaker، Timeout، کلیدهای API و محدودیت‌ها، هم‌زمانی، ماندگاری پس از Restart، Backup/Restore، امنیت (CSRF، Brute Force، SSRF، SQL Injection) و Adapter Anthropic را بررسی می‌کنند.
 
 ساختار پروژه:
 
