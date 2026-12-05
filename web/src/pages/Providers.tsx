@@ -45,8 +45,12 @@ interface ProviderView {
     authHeaderName?: string;
     authPrefix?: string;
     authQueryParam?: string;
-    paths?: { chat?: string; models?: string; embeddings?: string };
+    paths?: { chat?: string; models?: string; embeddings?: string; responses?: string };
     extraBody?: Record<string, any>;
+    dropParams?: string[];
+    paramOverrides?: Record<string, any>;
+    forwardOpenRouterFields?: boolean;
+    retry?: { attempts?: number; backoffMs?: number };
     defaultModel?: string;
     custom?: any;
   };
@@ -333,6 +337,12 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
     pathModels: o.paths?.models ?? '',
     pathEmbeddings: o.paths?.embeddings ?? '',
     extraBody: o.extraBody ? JSON.stringify(o.extraBody, null, 2) : '',
+    pathResponses: o.paths?.responses ?? '',
+    dropParams: (o.dropParams ?? []).join(', '),
+    paramOverrides: o.paramOverrides ? JSON.stringify(o.paramOverrides, null, 2) : '',
+    forwardOpenRouterFields: !!o.forwardOpenRouterFields,
+    retryAttempts: o.retry?.attempts != null ? String(o.retry.attempts) : '',
+    retryBackoffMs: o.retry?.backoffMs != null ? String(o.retry.backoffMs) : '',
     defaultModel: o.defaultModel ?? '',
     note: o.note ?? '',
     manualModels: ''
@@ -386,13 +396,30 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
       }
       if (!extraBody || typeof extraBody !== 'object' || Array.isArray(extraBody)) throw new Error('پارامترهای اضافهٔ بدنه باید یک شیء JSON باشد');
     }
+    let paramOverrides: any;
+    if (form.paramOverrides.trim()) {
+      try {
+        paramOverrides = JSON.parse(form.paramOverrides);
+      } catch {
+        throw new Error('پارامترهای اجباری باید JSON معتبر باشد');
+      }
+      if (!paramOverrides || typeof paramOverrides !== 'object' || Array.isArray(paramOverrides)) throw new Error('پارامترهای اجباری باید یک شیء JSON باشد');
+    }
+    const dropParams = form.dropParams.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+    const retry: any = {};
+    if (form.retryAttempts.trim()) retry.attempts = Math.max(0, Math.min(5, Number(form.retryAttempts) || 0));
+    if (form.retryBackoffMs.trim()) retry.backoffMs = Math.max(0, Math.min(30000, Number(form.retryBackoffMs) || 0));
     const opt: any = {
       streamUsage: form.streamUsage,
+      ...(dropParams.length ? { dropParams } : {}),
+      ...(paramOverrides ? { paramOverrides } : {}),
+      ...(form.forwardOpenRouterFields ? { forwardOpenRouterFields: true } : {}),
+      ...(Object.keys(retry).length ? { retry } : {}),
       ...(form.adapter === 'anthropic' && form.anthropicVersion ? { anthropicVersion: form.anthropicVersion } : {}),
       ...(form.authStyle ? { authStyle: form.authStyle } : {}),
       ...(form.authStyle === 'header' ? { authHeaderName: form.authHeaderName.trim(), authPrefix: form.authPrefix } : {}),
       ...(form.authStyle === 'query' ? { authQueryParam: form.authQueryParam.trim() } : {}),
-      paths: { chat: form.pathChat.trim(), models: form.pathModels.trim(), embeddings: form.pathEmbeddings.trim() },
+      paths: { chat: form.pathChat.trim(), models: form.pathModels.trim(), embeddings: form.pathEmbeddings.trim(), responses: form.pathResponses.trim() },
       ...(extraBody ? { extraBody } : {}),
       ...(form.defaultModel.trim() ? { defaultModel: form.defaultModel.trim() } : {}),
       ...(form.note.trim() ? { note: form.note.trim() } : {})
@@ -685,6 +712,26 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
           )}
           <Field label="پارامترهای پیش‌فرض بدنه (JSON)" className="sm:col-span-2" hint="به همهٔ درخواست‌ها اضافه می‌شود؛ مقادیر ارسالی کلاینت اولویت دارند.">
             <Textarea className="ltr font-mono text-xs" rows={4} value={form.extraBody} onChange={(e) => set('extraBody', e.target.value)} placeholder={'{ "top_k": 40 }'} />
+          </Field>
+          {form.adapter === 'openai-compatible' && (
+            <Field label="مسیر Responses API">
+              <Input className="ltr" value={form.pathResponses} onChange={(e) => set('pathResponses', e.target.value)} placeholder="/responses" />
+            </Field>
+          )}
+          <Field label="پارامترهایی که هرگز ارسال نشوند" hint="با کاما جدا کنید؛ مثل reasoning_effort, parallel_tool_calls. پارامترهایی که Provider با خطای 400 رد کند خودکار حذف و به‌خاطر سپرده می‌شوند.">
+            <Input className="ltr" value={form.dropParams} onChange={(e) => set('dropParams', e.target.value)} placeholder="reasoning_effort, parallel_tool_calls" />
+          </Field>
+          <Field label="پارامترهای اجباری (JSON)" hint="روی درخواست کلاینت نوشته می‌شود؛ مقدار null یعنی حذف.">
+            <Textarea className="ltr font-mono text-xs" rows={3} value={form.paramOverrides} onChange={(e) => set('paramOverrides', e.target.value)} placeholder={'{ "max_tokens": 4096 }'} />
+          </Field>
+          <Field label="تعداد Retry روی همین Provider" hint="فقط خطاهای قبل از شروع پاسخ؛ خالی = تنظیم سراسری">
+            <Input className="ltr" inputMode="numeric" value={form.retryAttempts} onChange={(e) => set('retryAttempts', e.target.value)} placeholder="1" />
+          </Field>
+          <Field label="تأخیر پایهٔ Retry (ms)" hint="دوبرابر در هر تلاش (backoff)">
+            <Input className="ltr" inputMode="numeric" value={form.retryBackoffMs} onChange={(e) => set('retryBackoffMs', e.target.value)} placeholder="250" />
+          </Field>
+          <Field label="ارسال فیلدهای مخصوص OpenRouter" hint="provider / transforms / route / plugins؛ برای سرورهای غیر OpenRouter به‌طور پیش‌فرض حذف می‌شوند">
+            <Toggle checked={form.forwardOpenRouterFields} onChange={(v) => set('forwardOpenRouterFields', v)} />
           </Field>
         </div>
       )}

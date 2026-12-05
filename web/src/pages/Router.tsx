@@ -95,6 +95,18 @@ export function RouterPage() {
                 <Field label="مدل پیش‌فرض" hint="وقتی درخواست model ندارد یا «default» / «auto» می‌فرستد به این مدل، Alias یا Combo می‌رود. خالی = model الزامی است.">
                   <Input className="ltr" value={form.defaultModel ?? ''} onChange={(e) => set('defaultModel', e.target.value)} placeholder="provider/model یا نام Combo" />
                 </Field>
+                <Field label="مدل ناشناخته (واردشدهٔ دستی)" hint="شناسه‌ای که در هیچ Provider ثبت نشده (مثلاً مدلی که دستی در Hermes تایپ شده): «همه» = بدون تغییر به Providerهای فعال به ترتیب اولویت فرستاده می‌شود؛ «یک Provider» = فقط به Provider زیر؛ «رد» = خطای 404.">
+                  <Select value={form.unknownModelRouting ?? 'all'} onChange={(e) => set('unknownModelRouting', e.target.value)}>
+                    <option value="all">ارسال به همهٔ Providerها (به ترتیب)</option>
+                    <option value="provider">ارسال به یک Provider</option>
+                    <option value="reject">رد (404)</option>
+                  </Select>
+                </Field>
+                {form.unknownModelRouting === 'provider' && (
+                  <Field label="Provider مقصد مدل‌های ناشناخته">
+                    <Input className="ltr" value={form.unknownModelProvider ?? ''} onChange={(e) => set('unknownModelProvider', e.target.value)} placeholder="نام Provider" />
+                  </Field>
+                )}
                 <Row label="Failover به Provider/کلید دیگر" hint="در صورت خطای موقت، محدودیت نرخ یا خطای احراز هویت"><div className="flex justify-end"><Toggle checked={form.fallbackEnabled} onChange={(v) => set('fallbackEnabled', v)} /></div></Row>
                 <Row label="استفاده از مدل جایگزین (Fallback Model)" hint="زنجیرهٔ fallback تعریف‌شده روی هر مدل"><div className="flex justify-end"><Toggle checked={form.modelFallbackEnabled} onChange={(v) => set('modelFallbackEnabled', v)} /></div></Row>
                 <Row label="رد کردن مدل‌های ناسازگار" hint="مثلاً درخواست دارای Tools به مدلی که Tools ندارد نرود"><div className="flex justify-end"><Toggle checked={form.skipCapabilityMismatch} onChange={(v) => set('skipCapabilityMismatch', v)} /></div></Row>

@@ -213,4 +213,17 @@ describe('1.5 universal provider compatibility (Hermes Agent real-world failures
     expect(fresh.context_length).toBe(128000);
     expect(fresh.capabilities.tools).toBe(true);
   });
+
+  it('a model test that shows tools are unsupported records caps.tools=false on the model, provider stays healthy', async () => {
+    const m = await addModel(t, strictId, 'no-tools-model', { caps: { streaming: true, tools: true } });
+    s.models.push('no-tools-model');
+    const r = await t.admin('POST', `/api/admin/models/${m.id}/test`, { mode: 'tools' });
+    expect(r.status).toBe(200);
+    expect(r.json.valid).toBe(false);
+    const list = await t.admin('GET', '/api/admin/models');
+    const row = (list.json.models ?? list.json).find((x: any) => x.id === m.id);
+    expect(row.caps.tools).toBe(false);
+    const c = await chat(t, key, { model: 'llms-relay/strict-model' });
+    expect(c.status).toBe(200);
+  });
 });

@@ -127,6 +127,16 @@ export class ModelTestService {
       upstreamModel: model.upstreamId,
       mode
     };
+    // Per-model capability learned from the test: "tools unsupported" is a property of the model,
+    // recorded as caps.tools=false (shown in the panel, used by capability routing) — not a provider failure.
+    const recordTools = (supported: boolean) => {
+      if (mode !== 'tools' || !model.id) return;
+      try {
+        if (model.caps?.tools !== supported) this.store.updateModel(model.id, { caps: { ...(model.caps ?? {}), tools: supported } });
+      } catch {
+        /* best effort */
+      }
+    };
     const fail = (error: string, httpStatus: number | null, keyId: number | null, latency = Date.now() - started) =>
       this.save({ ...base, providerKeyId: keyId, success: false, valid: false, httpStatus, latencyMs: latency, ttfbMs: null, responseModel: null, promptTokens: null, completionTokens: null, output: null, error });
 
@@ -171,6 +181,7 @@ export class ModelTestService {
       const ttfb = Date.now() - started;
       if (res.status < 200 || res.status >= 300) {
         const body = await readText(res.body, 64 * 1024).catch(() => '');
+        if ((res.status === 400 || res.status === 422) && /(tool|function)/i.test(body) && /(not support|unsupported|not enabled|not available|invalid|unknown|unrecogni)/i.test(body)) recordTools(false);
         return fail(sanitizeError(`HTTP ${res.status}: ${upstreamErrorMessage(body)}`, apiKey), res.status, key?.id ?? null);
       }
       const ct = String(res.headers['content-type'] ?? '');
@@ -259,6 +270,7 @@ export class ModelTestService {
         const msg = out?.choices?.[0]?.message;
         const call = Array.isArray(msg?.tool_calls) ? msg.tool_calls.find((c: any) => c?.function?.name === TEST_TOOL.function.name) : null;
         if (!call) {
+          recordTools(false);
           return this.save({
             ...base, providerKeyId: key?.id ?? null, success: true, valid: false, httpStatus: res.status, latencyMs: latency, ttfbMs: ttfb, responseModel: out?.model ?? null,
             promptTokens: usage?.promptTokens ?? null, completionTokens: usage?.completionTokens ?? null, output: output.slice(0, 500),
@@ -287,6 +299,7 @@ export class ModelTestService {
         const m2 = out2?.choices?.[0]?.message;
         const final = typeof m2?.content === 'string' ? m2.content : '';
         const ok2 = final.trim().length > 0;
+        recordTools(true);
         const u2 = adapter.extractUsage(out2);
         return this.save({
           ...base, providerKeyId: key?.id ?? null, success: true, valid: ok2, httpStatus: res2.status, latencyMs: latency2, ttfbMs: ttfb, responseModel: out2?.model ?? out?.model ?? null,
