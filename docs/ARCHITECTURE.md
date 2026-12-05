@@ -153,7 +153,18 @@ interface ProviderAdapter {
 - `openai-compatible`: ارسال مستقیم بدنه، stream بدون بافر (chunkها همان‌طور که می‌رسند به کلاینت نوشته می‌شوند و فقط برای استخراج `usage` اسکن سبک می‌شوند).
 - `anthropic`: نمونهٔ Adapter اختصاصی؛ تبدیل `chat.completions` ↔ `messages` شامل tools و تبدیل stream رویدادهای Anthropic به chunkهای OpenAI.
 - پریست‌ها (OpenAI، OpenRouter، Groq، DeepSeek، Together، Mistral، Gemini OpenAI-compat، Ollama محلی) فقط Base URL پیش‌فرض‌اند و از Adapter `openai-compatible` استفاده می‌کنند.
-- افزودن Adapter جدید: یک فایل در `server/src/adapters/` + ثبت در `registry.ts`.
+- افزودن Adapter جدید: یک فایل در `server/src/adapters/` + یک خط در `BUILTIN_ADAPTERS` در `registry.ts` (یا `registerAdapter()` از هر ماژول). هیچ جای دیگری از هسته تغییر نمی‌کند.
+
+### ۲.۳.۱ Custom Provider (نسخهٔ 1.2)
+
+- **گزینه‌های مشترک هر Provider** (`ProviderOptions` در `types.ts`، ذخیره در ستون `options` به‌صورت JSON — بدون راز): `authStyle` (`bearer|header|query|none`؛ خالی = پیش‌فرض پروتکل)، `authHeaderName`، `authPrefix`، `authQueryParam`، `paths.{chat,models,embeddings}` (نسبی، `{{model}}` جایگزین می‌شود)، `extraBody` (ادغام سطحی، مقدار کلاینت برنده است)، `defaultModel`، و برای پروتکل Custom HTTP شیء `custom`. همهٔ Adapterها از `adapters/common.ts` (`applyAuth`، `buildUrl`، `customHeaders`، `withExtraBody`) استفاده می‌کنند، پس این گزینه‌ها برای OpenAI-compatible و Anthropic هم کار می‌کنند.
+- **هدرهای اختصاصی** کاملاً رمزنگاری‌شده در `headers_enc`؛ API مدیریت فقط `{name, value, secret}` برمی‌گرداند و مقادیر شبیه راز (`isSecretHeader`: نام شامل auth/key/token/secret/… یا مقدار شبیه کلید) را ماسک می‌کند. در ویرایش، مقدار خالی یا ماسک‌شده یعنی «بدون تغییر».
+- **Adapter `custom-http`** (`adapters/customHttp.ts`): قالب درخواست JSON پارس و پیمایش می‌شود (بدون eval)؛ Placeholder کامل نوع واقعی را قرار می‌دهد و مقدار undefined کلید را حذف می‌کند. پاسخ با `adapters/jsonpath.ts` (توکن‌ساز امن؛ `__proto__`/`constructor`/`prototype` رد می‌شوند؛ فقط کلیدهای own) به `chat.completion` تبدیل می‌شود. Stream به روش SSE یا NDJSON به chunkهای OpenAI تبدیل می‌شود؛ بدون Stream، موتور پاسخ JSON را به SSE تبدیل می‌کند.
+- قلاب‌های اختیاری جدید در `ProviderAdapter`: `canListModels(provider)` (اگر false باشد تست اتصال یک chat واقعی به مدل پیش‌فرض می‌فرستد) و `isStreamResponse(ctx, req, contentType)` (برای Stream غیر SSE مثل NDJSON). `parseListModels(json, provider)` تنظیمات Provider را هم می‌گیرد.
+- **Resolver**: نام خالی Provider (یا `provider/`) به `provider/defaultModel` تبدیل می‌شود (بعد از Alias/مدل‌های ثبت‌شده).
+- **نام Provider**: هر رشتهٔ ۱ تا ۶۴ نویسه بدون `/` و نویسهٔ کنترلی؛ یکتایی بدون حساسیت به حروف. هدرهای پاسخ `x-arshiarouter-*` برای نام‌های غیر ASCII percent-encode می‌شوند.
+- **SSRF**: Base URL محدودیت دامنه ندارد؛ آدرس‌های خصوصی/loopback/link-local/metadata به‌طور پیش‌فرض هم در اعتبارسنجی ایستا و هم هنگام اتصال (DNS lookup) مسدودند و با تنظیم `allowPrivateProviderUrls` (پنل → تنظیمات) برای میزبان‌های خودمیزبان/LAN باز می‌شوند. مسیرهای سفارشی فقط نسبی‌اند (بدون scheme، `//` یا `..`) تا نتوانند میزبان را عوض کنند.
+- **Admin API**: `POST /api/admin/providers/test-draft` (همهٔ گزینه‌ها + `providerId` برای استفادهٔ مجدد از کلید/هدرهای ذخیره‌شده)، `POST /api/admin/providers/:id/test-message` (درخواست واقعی، ثبت در تاریخچهٔ تست مدل)، `GET /api/admin/adapters` (شامل لیست Placeholderها و قالب پیش‌فرض).
 
 ### ۲.۴ Router Engine
 

@@ -17,6 +17,8 @@
 - [نصب](#نصب)
 - [راه‌اندازی اولیه](#راهاندازی-اولیه)
 - [افزودن Provider](#افزودن-provider)
+  - [Custom Provider](#custom-provider-ارائهدهندهٔ-سفارشی)
+  - [استفاده در Hermes Agent](#استفاده-در-hermes-agent)
 - [افزودن مدل و Alias](#افزودن-مدل-و-alias)
 - [تست مدل‌ها (Model Testing)](#تست-مدلها-model-testing)
 - [Combo Models](#combo-models)
@@ -178,7 +180,7 @@ README-INSTALL.md راهنمای کوتاه نصب
 ```bash
 mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
 # فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
-unzip ArshiaRouter-v1.1.0.zip
+unzip ArshiaRouter-v1.2.0.zip
 node index.js                 # پورت پیش‌فرض 3000
 PORT=8080 node index.js       # پورت دلخواه
 ```
@@ -282,19 +284,94 @@ npm run build && npm start      # یا: npm run package  ← ساخت ZIP در r
 ## افزودن Provider
 
 1. پنل → **Providerها** → **افزودن Provider**
-2. یک **الگوی آماده** انتخاب کنید (OpenAI، Anthropic، OpenRouter، Groq، DeepSeek، Ollama و …) یا «سفارشی».
-3. **نام اختصاصی** را وارد کنید (حروف انگلیسی، عدد و `. _ -`؛ مثلاً `openai`). این نام در نام مدل‌ها استفاده می‌شود: `openai/gpt-4o-mini`.
-4. **Base URL** را بررسی کنید (معمولاً به `/v1` ختم می‌شود) و **API Key** را وارد کنید.
-5. **تست اتصال** را بزنید، سپس **افزودن**.
-6. روی کارت Provider دکمهٔ **دریافت مدل‌ها** را بزنید.
+2. یک **الگوی آماده** انتخاب کنید (OpenAI، Anthropic، OpenRouter، Groq، DeepSeek، Ollama، Pollinations و …) یا یکی از گزینه‌های «سفارشی».
+3. **نام Provider** را وارد کنید — هر نامی مجاز است (فارسی، فاصله، علامت‌ها؛ حداکثر ۶۴ نویسه)، فقط `/` نه، چون نام مدل‌ها به شکل `نام/مدل` است (مثلاً `openai/gpt-4o-mini`). نام‌ها بدون حساسیت به حروف بزرگ/کوچک یکتا هستند.
+4. **پروتکل API**، **Base URL** (هر دامنه‌ای؛ لیست سفید ندارد) و **API Key** را وارد کنید.
+5. **تست اتصال** را بزنید، سپس **افزودن** — اگر سرویس لیست مدل داشته باشد، مدل‌ها خودکار دریافت می‌شوند.
 
 - برای چند کلید روی یک Provider از «افزودن کلید» استفاده کنید؛ Router بینشان Failover و پخش بار انجام می‌دهد.
-- برای Ollama/LM Studio روی همان سرور، ابتدا در **تنظیمات** گزینهٔ «اجازهٔ آدرس‌های محلی/خصوصی» را روشن کنید. Ollama بدون کلید کار می‌کند.
+- برای Ollama/LM Studio/سرور شخصی روی همان سرور یا شبکهٔ داخلی (LAN)، ابتدا در **تنظیمات** گزینهٔ «اجازهٔ آدرس‌های محلی/خصوصی» را روشن کنید. این گزینه به‌صورت پیش‌فرض خاموش است تا جلوی SSRF (دسترسی به `127.0.0.1`، `10.x`، `192.168.x`، `169.254.169.254` و …) گرفته شود؛ آدرس‌ها هنگام اتصال هم دوباره بررسی می‌شوند (ضد DNS-rebinding). فقط اگر به پنل اعتماد دارید و سرویس محلی دارید روشنش کنید.
 - برای OpenRouter می‌توانید هدرهای `HTTP-Referer` و `X-Title` را در «هدرهای اختصاصی» اضافه کنید.
 
-### افزودن Adapter جدید (توسعه‌دهندگان)
+### Custom Provider (ارائه‌دهندهٔ سفارشی)
 
-برای سرویسی که با OpenAI سازگار نیست، یک فایل در `server/src/adapters/` بسازید که رابط `ProviderAdapter` (`server/src/adapters/types.ts`) را پیاده‌سازی کند (ساخت درخواست، تبدیل پاسخ، مترجم Stream، دریافت مدل‌ها) و آن را در `server/src/adapters/registry.ts` ثبت کنید. `anthropic.ts` یک نمونهٔ کامل است.
+هر API دلخواهی را می‌توان بدون تغییر کد اضافه کرد. فرم Provider سه زبانه دارد (+ زبانهٔ Custom HTTP):
+
+| زبانه | تنظیم | توضیح |
+|---|---|---|
+| عمومی | پروتکل | `OpenAI Compatible`، `Anthropic` (سازگار با Messages API) یا `Custom HTTP` |
+| عمومی | مدل پیش‌فرض | با درخواست مدل به نام خود Provider (مثلاً `"model": "MyProvider"`) استفاده می‌شود؛ همچنین در تست اتصال و «پیام تست» |
+| عمومی | Model IDهای دستی | هر خط یک مدل؛ برای سرویس‌هایی که لیست مدل ندارند |
+| احراز هویت | روش ارسال کلید | `Bearer` / هدر سفارشی (نام + پیشوند اختیاری، مثل `api-key` یا `Token `) / پارامتر Query (مثل `?key=`) / بدون کلید |
+| احراز هویت | هدرهای اختصاصی | همه رمزنگاری‌شده (AES-256-GCM) ذخیره می‌شوند؛ مقادیری که شبیه کلید/توکن هستند پس از ذخیره فقط ماسک‌شده (`••••abcd`) به پنل برمی‌گردند و با ذخیرهٔ دوباره عوض نمی‌شوند |
+| مسیرها | مسیر Chat / Models / Embeddings | نسبت به Base URL (مثل `/v2/generate`)؛ `{{model}}` با شناسهٔ مدل جایگزین می‌شود. آدرس کامل، `//` و `..` پذیرفته نمی‌شوند |
+| مسیرها | پارامترهای پیش‌فرض بدنه (JSON) | به همهٔ درخواست‌ها اضافه می‌شود (مقدار ارسالی کلاینت اولویت دارد)؛ مثل `{"top_k": 40}` |
+
+**Custom HTTP** برای APIهایی که نه OpenAI‌اند نه Anthropic:
+
+- **قالب درخواست**: یک JSON با Placeholderهای `{{model}}`، `{{messages}}`، `{{prompt}}` (آخرین پیام کاربر)، `{{system}}`، `{{conversation}}` (متن کل گفتگو)، `{{max_tokens}}`، `{{temperature}}`، `{{top_p}}`، `{{stream}}`، `{{stop}}`، `{{user}}`. اگر کل مقدار یک Placeholder باشد (`"max_len": "{{max_tokens}}"`) نوع واقعی (عدد/آرایه/Boolean) قرار می‌گیرد و اگر مقدار نداشته باشد آن کلید حذف می‌شود؛ داخل متن (`"Q: {{prompt}}"`) به‌صورت رشته درج می‌شود. Placeholder ناشناخته یا JSON نامعتبر هنگام ذخیره رد می‌شود.
+- **نگاشت پاسخ** با مسیر JSON ساده (بدون اجرای کد): مسیر محتوا (الزامی، مثل `output.text` یا `choices[0].message.content`)، finish reason، توکن ورودی/خروجی، نام مدل، خطا؛ برای لیست مدل‌ها: مسیر آرایه + فیلد شناسه. `[*]` و `["کلید.نقطه‌دار"]` هم پشتیبانی می‌شوند.
+- **Streaming**: `SSE` یا `NDJSON` با مسیر delta (و اختیاری finish/usage/مقدار پایان). اگر غیرفعال باشد، درخواست‌های `stream: true` کلاینت با پاسخ کامل جواب داده می‌شوند و ArshiaRouter آن را به SSE استاندارد OpenAI تبدیل می‌کند.
+- اگر مسیر لیست مدل خالی باشد، «تست اتصال» یک درخواست واقعی کوچک به مدل پیش‌فرض (یا اولین مدل دستی) می‌فرستد.
+
+نمونهٔ کامل (همان چیزی که تست پذیرش `tests/integration/customProvider.test.ts` از طریق Admin API می‌سازد):
+
+```json
+{
+  "name": "آکمه Acme",
+  "adapter": "custom-http",
+  "baseUrl": "https://api.acme.example",
+  "apiKey": "ACME_KEY",
+  "options": {
+    "authStyle": "header", "authHeaderName": "X-Acme-Token",
+    "paths": { "chat": "/api/v2/engines/{{model}}/generate", "models": "/api/v2/catalog" },
+    "defaultModel": "acme-small",
+    "custom": {
+      "requestTemplate": "{\"engine\":\"{{model}}\",\"input\":{\"conversation\":\"{{messages}}\",\"prompt\":\"{{prompt}}\"},\"params\":{\"max_len\":\"{{max_tokens}}\"},\"live\":\"{{stream}}\"}",
+      "response": { "content": "output.text", "finishReason": "output.stop", "promptTokens": "meter.in", "completionTokens": "meter.out" },
+      "models": { "listPath": "result.engines", "idField": "engine_id" },
+      "stream": { "mode": "ndjson", "deltaPath": "piece", "finishReasonPath": "stop" }
+    }
+  }
+}
+```
+
+پس از ذخیره، Custom Provider دقیقاً مثل بقیه کار می‌کند: `/v1/models`، `/v1/chat/completions` (Stream و غیر Stream)، Combo، Alias، Fallback، تست مدل، آمار، لاگ‌ها، Backup/Restore و ماندگاری پس از Restart. Custom HTTP فعلاً فقط `chat/completions` را پشتیبانی می‌کند (نه embeddings/تصویر/صوت).
+
+**نمونهٔ واقعی بدون کلید — Pollinations:** الگوی «Pollinations» (پروتکل OpenAI Compatible، Base URL: `https://text.pollinations.ai/openai`، بدون API Key) را انتخاب کنید و مدل پیش‌فرض را `openai` بگذارید. سرویس رایگان است و محدودیت تقریباً یک درخواست در هر ۴۵ ثانیه دارد. اسکریپت `node tests/real/pollinations_check.mjs` همین مسیر را واقعی اجرا می‌کند.
+
+### استفاده در Hermes Agent
+
+[Hermes Agent](https://hermes-agent.nousresearch.com/docs/integrations/providers) (Nous Research) با هر Endpoint سازگار با OpenAI کار می‌کند. طبق مستندات آن:
+
+روش تعاملی:
+
+```bash
+hermes model
+# گزینهٔ "Custom endpoint (self-hosted / VLLM / etc.)" را انتخاب کنید و وارد کنید:
+#   API base URL: https://router.example.com/v1     ← آدرس ArshiaRouter شما + /v1
+#   API key:      ar-xxxxxxxxxxxxxxxx               ← کلید ساخته‌شده در صفحهٔ «کلیدهای API»
+#   Model name:   آکمه Acme/acme-small              ← هر مدلی از /v1/models، یک Combo یا Alias
+```
+
+یا مستقیم در `~/.hermes/config.yaml`:
+
+```yaml
+model:
+  default: "MyProvider/my-model"
+  provider: custom
+  base_url: https://router.example.com/v1
+  api_key: ar-xxxxxxxxxxxxxxxx
+  # key_env: ARSHIA_API_KEY   # به‌جای api_key: نام متغیر محیطی حاوی کلید
+```
+
+- طبق FAQ مستندات Hermes، حداقل Context length آن ۶۴٬۰۰۰ توکن است؛ اگر پرسیده شد، عدد واقعی مدل انتخابی را وارد کنید.
+- Hermes به‌صورت پیش‌فرض Stream می‌کند؛ ArshiaRouter برای Providerهای بدون Stream هم SSE استاندارد برمی‌گرداند.
+- اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000/v1` کافی است.
+
+### افزودن پروتکل/Adapter جدید (توسعه‌دهندگان)
+
+هر پروتکل یک ماژول است: فایلی در `server/src/adapters/` که رابط `ProviderAdapter` (`server/src/adapters/types.ts`) را پیاده‌سازی کند (ساخت درخواست، تبدیل پاسخ، مترجم Stream، دریافت مدل‌ها) و **یک خط** در آرایهٔ `BUILTIN_ADAPTERS` در `server/src/adapters/registry.ts`. پنل، Admin API، Gateway، موتور مسیریابی، تست سلامت، تست مدل و Backup همه از همین رجیستری می‌خوانند. برای مسیرها/احراز هویت/پارامترهای سفارشی از توابع `server/src/adapters/common.ts` استفاده کنید. `anthropic.ts` و `customHttp.ts` نمونه‌های کامل‌اند.
 
 ---
 
@@ -552,12 +629,12 @@ npm run test:all    # همهٔ تست‌ها یک بار با sql.js و یک ب�
 npm run dev:web     # اجرای پنل در حالت توسعه (proxy به سرور روی پورت 3000)
 npm run package     # ساخت release/ArshiaRouter-v<version>.zip
 node scripts/smoke-release.mjs   # تست ZIP واقعی: Extract در پوشهٔ خالی، اجرا بدون node_modules، setup، چت، Restart
-python3 tests/ui/ui_check.py     # (پس از npm run build) همهٔ صفحات در Chromium بی‌سر در عرض 390 و 1366: بدون خطای کنسول و اسکرول افقی + اسکرین‌شات
+python3 tests/ui/ui_check.py     # (پس از npm run build) همهٔ صفحات + دیالوگ Custom Provider در Chromium بی‌سر در عرض 390 و 1366: بدون خطای کنسول و اسکرول افقی + اسکرین‌شات
 ```
 
 **انتشار نسخه:** نسخه را در `package.json` بالا ببرید، commit کنید و تگ `vX.Y.Z` را push کنید. GitHub Actions (`.github/workflows/release.yml`) تست‌ها را روی Node 20 و 22 اجرا می‌کند، ZIP را می‌سازد، آن را روی Node 20 (sql.js) و 22 (node:sqlite و sql.js) تست می‌کند و به Release همان تگ ضمیمه می‌کند.
 
-تست‌ها یک سرور upstream شبیه‌سازی‌شدهٔ سازگار با OpenAI/Anthropic راه می‌اندازند و Combo (Failover، Retry، Timeout، سیاست‌ها، Stream، تاریخچه)، تست واقعی مدل‌ها، Streaming، Failover، Retry، Circuit Breaker، Timeout، کلیدهای API و محدودیت‌ها، هم‌زمانی، ماندگاری پس از Restart، Backup/Restore، امنیت (CSRF، Brute Force، SSRF، SQL Injection) و Adapter Anthropic را بررسی می‌کنند.
+تست‌ها یک سرور upstream شبیه‌سازی‌شدهٔ سازگار با OpenAI/Anthropic راه می‌اندازند و Combo (Failover، Retry، Timeout، سیاست‌ها، Stream، تاریخچه)، تست واقعی مدل‌ها، Streaming، Failover، Retry، Circuit Breaker، Timeout، کلیدهای API و محدودیت‌ها، هم‌زمانی، ماندگاری پس از Restart، Backup/Restore، امنیت (CSRF، Brute Force، SSRF، SQL Injection)، Adapter Anthropic و Custom Provider (یک API کاملاً جدید با شکل غیر OpenAI، مسیر و هدر احراز هویت سفارشی، از طریق Admin API تا `/v1/chat/completions` با کلید `ar-` و SDK رسمی `openai`) را بررسی می‌کنند.
 
 ساختار پروژه:
 
