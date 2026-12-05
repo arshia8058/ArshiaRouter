@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { get, post, onUnauthorized } from './lib/api';
 import { useHashRoute } from './lib/hooks';
-import { Layout, NAV } from './components/Layout';
+import { Layout, NAV, ROUTE_ALIASES } from './components/Layout';
 import { ConfirmProvider, Loading, ToastProvider } from './components/ui';
 import { LoginPage } from './pages/Login';
 import { DashboardPage } from './pages/Dashboard';
 import { ProvidersPage } from './pages/Providers';
 import { ModelsPage } from './pages/Models';
-import { RouterPage } from './pages/Router';
+import { CombosPage } from './pages/Combos';
+import { ModelTestingPage } from './pages/ModelTesting';
 import { ApiKeysPage } from './pages/ApiKeys';
-import { RequestsPage } from './pages/Requests';
 import { AnalyticsPage } from './pages/Analytics';
 import { LogsPage } from './pages/Logs';
 import { SettingsPage } from './pages/Settings';
@@ -25,7 +25,8 @@ interface AuthStatus {
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [online, setOnline] = useState(true);
-  const [route, navigate] = useHashRoute();
+  const [rawRoute, navigate] = useHashRoute();
+  const route = ROUTE_ALIASES[rawRoute] ?? rawRoute;
 
   const refresh = useCallback(async () => {
     try {
@@ -78,6 +79,7 @@ export function App() {
             username={status.username ?? ''}
             instanceName={status.instanceName}
             online={online}
+            version={status.version}
             onLogout={async () => {
               try {
                 await post('/api/auth/logout');
@@ -100,18 +102,18 @@ function Page({ route, navigate, onSettingsChanged }: { route: string; navigate:
       return <ProvidersPage />;
     case 'models':
       return <ModelsPage />;
-    case 'router':
-      return <RouterPage />;
+    case 'combos':
+      return <CombosPage />;
+    case 'testing':
+      return <ModelTestingPage />;
     case 'keys':
       return <ApiKeysPage />;
-    case 'requests':
-      return <RequestsPage />;
     case 'analytics':
       return <AnalyticsPage />;
     case 'logs':
       return <LogsPage />;
     case 'settings':
-      return <SettingsPage onChanged={onSettingsChanged} />;
+      return <SettingsPage onChanged={onSettingsChanged} initialTab={window.location.hash.includes('router') ? 'router' : undefined} />;
     default:
       return <DashboardPage navigate={navigate} />;
   }

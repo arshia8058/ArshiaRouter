@@ -19,7 +19,7 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md'; loading?: boolean; icon?: string }) {
   const v = {
-    primary: 'bg-accent text-white dark:text-[#06231d] hover:brightness-110 border-transparent',
+    primary: 'bg-accent text-white hover:brightness-110 border-transparent shadow-sm shadow-accent/20',
     secondary: 'bg-panel2 border-line text-fg hover:border-accent/60',
     ghost: 'border-transparent text-muted hover:text-fg hover:bg-panel2',
     danger: 'bg-bad/10 border-bad/30 text-bad hover:bg-bad/20'
@@ -88,13 +88,18 @@ export function StatCard({ label, value, hint, tone = 'default', icon }: { label
   );
 }
 
+/** Extra content (e.g. sub-page tabs) a parent page injects under every PageHeader it renders. */
+export const HeaderExtra = createContext<ReactNode>(null);
+
 export function PageHeader({ eyebrow, title, desc, actions }: { eyebrow: string; title: string; desc?: string; actions?: ReactNode }) {
+  const extra = useContext(HeaderExtra);
   return (
-    <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
+    <div className="mb-5 flex animate-fadeIn flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0">
         <div className="ltr text-[10px] font-semibold uppercase tracking-[.2em] text-accent">{eyebrow}</div>
         <h1 className="mt-1 text-xl font-bold sm:text-2xl">{title}</h1>
         {desc && <p className="mt-1 max-w-2xl text-sm text-muted">{desc}</p>}
+        {extra && <div className="mt-3">{extra}</div>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -339,13 +344,13 @@ export function Pagination({ page, pageSize, total, onPage }: { page: number; pa
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: Array<{ value: T; label: string }> }) {
   return (
-    <div className="inline-flex rounded-lg border border-line bg-panel2 p-0.5">
+    <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-line bg-panel2 p-0.5">
       {items.map((i) => (
         <button
           key={i.value}
           type="button"
           onClick={() => onChange(i.value)}
-          className={cx('rounded-md px-3 py-1.5 text-xs font-medium transition', value === i.value ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg')}
+          className={cx('whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition', value === i.value ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg')}
         >
           {i.label}
         </button>
@@ -356,7 +361,7 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
 
 export function SearchInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
-    <div className="relative min-w-0 flex-1 sm:max-w-xs">
+    <div className="relative min-w-0 flex-1 basis-full sm:max-w-xs sm:basis-auto">
       <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
       <input className="input pr-9" type="search" value={value} placeholder={placeholder ?? 'جست‌وجو…'} onChange={(e) => onChange(e.target.value)} />
     </div>

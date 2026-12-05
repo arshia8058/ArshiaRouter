@@ -22,7 +22,7 @@ export function DashboardPage({ navigate }: { navigate: (r: string) => void }) {
   return (
     <>
       <PageHeader
-        eyebrow="Your router, at a glance"
+        eyebrow="Dashboard"
         title="داشبورد"
         desc="نمای کلی وضعیت Router، مصرف و سلامت Providerها در ۲۴ ساعت گذشته."
         actions={
@@ -73,6 +73,8 @@ export function DashboardPage({ navigate }: { navigate: (r: string) => void }) {
                 <dl className="flex-1 space-y-2 text-sm">
                   <div className="flex justify-between"><dt className="text-muted">Providerها</dt><dd className="num">{fa(d.providers.healthy)} از {fa(d.providers.enabled)} فعال</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">مدل‌ها</dt><dd className="num">{fa(d.models.enabled)} / {fa(d.models.total)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-muted">دسترسی تأییدشده</dt><dd className="num"><button className="hover:text-accent" onClick={() => navigate('testing')}>{fa(d.models.testOk ?? 0)} از {fa(d.models.tested ?? 0)} تست‌شده</button></dd></div>
+                  <div className="flex justify-between"><dt className="text-muted">Combo Models</dt><dd className="num"><button className="hover:text-accent" onClick={() => navigate('combos')}>{fa(d.models.combos ?? 0)}</button></dd></div>
                   <div className="flex justify-between"><dt className="text-muted">Aliasها</dt><dd className="num">{fa(d.models.aliases)}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">کلیدهای فعال</dt><dd className="num">{fa(d.apiKeys.active)}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">درخواست جاری</dt><dd className="num">{fa(d.inflight)}</dd></div>

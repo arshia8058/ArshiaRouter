@@ -2,21 +2,51 @@ import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { api, post, put } from '../lib/api';
 import { ago, bytes, dateTime, duration, fa } from '../lib/format';
-import { Badge, Button, Card, ErrorBanner, Field, Input, Loading, Modal, NumberInput, PageHeader, Select, Textarea, Toggle, useConfirm, useToast } from '../components/ui';
+import { Badge, Button, Card, ErrorBanner, Field, HeaderExtra, Input, Loading, Modal, NumberInput, PageHeader, Select, Tabs, Textarea, Toggle, useConfirm, useToast } from '../components/ui';
+import { RouterPage } from './Router';
 
-export function SettingsPage({ onChanged }: { onChanged: () => void }) {
+type SettingsTab = 'general' | 'router' | 'security' | 'system';
+
+export function SettingsPage({ onChanged, initialTab }: { onChanged: () => void; initialTab?: SettingsTab }) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general');
+  const tabs = (
+    <Tabs
+      value={tab}
+      onChange={setTab}
+      items={[
+        { value: 'general', label: 'عمومی و دسترسی' },
+        { value: 'router', label: 'Router و Routing' },
+        { value: 'security', label: 'امنیت' },
+        { value: 'system', label: 'سیستم و پشتیبان' }
+      ]}
+    />
+  );
   return (
-    <>
-      <PageHeader eyebrow="Settings" title="تنظیمات" desc="تنظیمات عمومی، امنیتی، پشتیبان‌گیری و اطلاعات سیستم." />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <GeneralSettings onChanged={onChanged} />
-        <div className="min-w-0 space-y-4">
-          <SecuritySettings />
-          <SystemInfo />
-        </div>
-        <BackupRestore />
-      </div>
-    </>
+    <HeaderExtra.Provider value={tabs}>
+      {tab === 'router' ? (
+        <RouterPage />
+      ) : (
+        <>
+          <PageHeader eyebrow="Settings" title="تنظیمات" desc="تنظیمات عمومی و دسترسی، Router، امنیت، نگهداری گزارش‌ها و پشتیبان‌گیری." />
+          {tab === 'general' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <GeneralSettings onChanged={onChanged} />
+            </div>
+          )}
+          {tab === 'security' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <SecuritySettings />
+            </div>
+          )}
+          {tab === 'system' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <SystemInfo />
+              <BackupRestore />
+            </div>
+          )}
+        </>
+      )}
+    </HeaderExtra.Provider>
   );
 }
 
@@ -61,7 +91,7 @@ function GeneralSettings({ onChanged }: { onChanged: () => void }) {
           <Toggle checked={f.allowPrivateProviderUrls} onChange={(v) => set('allowPrivateProviderUrls', v)} />
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="نگهداری تاریخچهٔ درخواست (روز)"><NumberInput value={f.logRetentionDays} onChange={(v) => set('logRetentionDays', v ?? 30)} min={1} /></Field>
+          <Field label="نگهداری تاریخچه (روز)" hint="درخواست‌ها، اجرای Comboها و تست مدل‌ها؛ هر ساعت و هنگام تغییر پاک‌سازی می‌شود"><NumberInput value={f.logRetentionDays} onChange={(v) => set('logRetentionDays', v ?? 30)} min={1} /></Field>
           <Field label="نگهداری گزارش‌های سیستم (روز)"><NumberInput value={f.eventRetentionDays} onChange={(v) => set('eventRetentionDays', v ?? 30)} min={1} /></Field>
           <Field label="مدت اعتبار نشست مدیر (ساعت)"><NumberInput value={f.sessionTtlHours} onChange={(v) => set('sessionTtlHours', v ?? 168)} min={1} /></Field>
           <Field label="محدودیت درخواست پنل در دقیقه (هر IP)"><NumberInput value={f.adminRateLimitPerMin} onChange={(v) => set('adminRateLimitPerMin', v ?? 600)} min={30} /></Field>
@@ -137,7 +167,7 @@ function SystemInfo() {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   return (
-    <Card title="اطلاعات سیستم" action={<Button size="sm" variant="ghost" loading={busy} onClick={async () => { setBusy(true); try { const r = await post('/api/admin/maintenance/prune'); toast(`پاک‌سازی: ${fa(r.requests)} درخواست و ${fa(r.events)} رخداد قدیمی`); reload(); } finally { setBusy(false); } }}>پاک‌سازی داده‌های قدیمی</Button>}>
+    <Card title="اطلاعات سیستم" action={<Button size="sm" variant="ghost" loading={busy} onClick={async () => { setBusy(true); try { const r = await post('/api/admin/maintenance/prune'); toast(`پاک‌سازی: ${fa(r.requests)} درخواست، ${fa(r.comboRuns)} اجرای Combo، ${fa(r.modelTests)} تست و ${fa(r.events)} رخداد قدیمی`); reload(); } finally { setBusy(false); } }}>پاک‌سازی داده‌های قدیمی</Button>}>
       {!data ? <Loading /> : (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
           {[

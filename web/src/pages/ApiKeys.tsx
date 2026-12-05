@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { BASE, del, post, put } from '../lib/api';
-import { ago, compact, copyText, dateTime, fa, usd } from '../lib/format';
-import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, SearchInput, useConfirm, useToast, cx } from '../components/ui';
+import { ago, compact, copyText, dateTime, dayOnly, fa, ms, pct, timeOnly, usd } from '../lib/format';
+import { AreaChart } from '../components/charts';
+import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, SearchInput, StatCard, Tabs, useConfirm, useToast, cx } from '../components/ui';
 
 interface ApiKeyRow {
   id: number;
@@ -35,6 +36,7 @@ export function ApiKeysPage() {
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<ApiKeyRow | 'new' | null>(null);
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
+  const [usageFor, setUsageFor] = useState<ApiKeyRow | null>(null);
 
   const rows = useMemo(() => (data ?? []).filter((k) => !q || k.name.toLowerCase().includes(q.toLowerCase()) || k.prefix.includes(q)), [data, q]);
 
@@ -94,6 +96,7 @@ export function ApiKeysPage() {
                       <td className="whitespace-nowrap text-xs text-muted">{ago(k.lastUsedAt)}</td>
                       <td>
                         <div className="flex justify-end gap-0.5">
+                          <IconButton icon="analytics" label="آمار مصرف" onClick={() => setUsageFor(k)} />
                           <IconButton icon="edit" label="ویرایش" onClick={() => setEditing(k)} />
                           {k.status === 'active' ? (
                             <IconButton icon="shield" label="لغو کلید" className="hover:text-bad" onClick={async () => { if (await confirm({ title: 'لغو کلید', message: `کلید «${k.name}» بلافاصله از کار می‌افتد. بعداً می‌توانید دوباره فعالش کنید.`, confirmText: 'لغو کلید', danger: true })) act(() => put(`/api/admin/api-keys/${k.id}`, { status: 'revoked' }), 'کلید لغو شد'); }} />
@@ -118,6 +121,7 @@ export function ApiKeysPage() {
       </Card>
       {editing && <KeyModal item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(r) => { setEditing(null); if (r?.secret) setSecret({ name: r.name, secret: r.secret }); reload(); }} />}
       {secret && <SecretModal {...secret} onClose={() => setSecret(null)} />}
+      {usageFor && <UsageModal item={usageFor} onClose={() => setUsageFor(null)} />}
     </>
   );
 }
@@ -196,6 +200,43 @@ function SecretModal({ name, secret, onClose }: { name: string; secret: string; 
           <pre className="ltr overflow-x-auto rounded-lg bg-panel2 p-3 text-[11px] leading-5">{curl}</pre>
           <div className="mt-1 text-[11px] text-muted">Base URL برای SDKهای OpenAI: <code className="ltr">{base}</code></div>
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Real per-key usage, computed from the request log of this key. */
+function UsageModal({ item, onClose }: { item: ApiKeyRow; onClose: () => void }) {
+  const [range, setRange] = useState<'24h' | '7d' | '30d'>('7d');
+  const { data, error, loading } = useApi<any>(`/api/admin/api-keys/${item.id}/usage?range=${range}`, { interval: 30_000 });
+  const t = data?.totals ?? {};
+  const xLabel = (x: number) => (range === '24h' ? timeOnly(x) : dayOnly(x));
+  return (
+    <Modal open wide onClose={onClose} title={`مصرف کلید «${item.name}»`}>
+      <div className="space-y-4">
+        <Tabs value={range} onChange={setRange} items={[{ value: '24h', label: '۲۴ ساعت' }, { value: '7d', label: '۷ روز' }, { value: '30d', label: '۳۰ روز' }]} />
+        <ErrorBanner error={error} />
+        {loading && !data ? (
+          <Loading />
+        ) : data ? (
+          <>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <StatCard label="درخواست" value={compact(t.requests)} hint={`موفقیت ${pct(t.success, t.requests)}`} />
+              <StatCard label="توکن ورودی / خروجی" value={`${compact(t.promptTokens)} / ${compact(t.completionTokens)}`} />
+              <StatCard label="میانگین پاسخ" value={ms(t.avgLatency)} />
+              <StatCard label="امروز (UTC)" value={fa(data.today)} hint={item.dailyRequestLimit ? `از سقف ${fa(item.dailyRequestLimit)}` : 'بدون سقف روزانه'} />
+            </div>
+            <AreaChart data={data.series} xLabel={xLabel} height={150} series={[{ key: 'success', label: 'موفق', color: 'rgb(var(--accent))' }, { key: 'failed', label: 'ناموفق', color: 'rgb(var(--bad))' }]} />
+            {data.models.length > 0 && (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead><tr><th>مدل</th><th>درخواست</th><th>موفقیت</th><th>توکن</th><th>هزینه</th></tr></thead>
+                  <tbody>{data.models.map((m: any) => (<tr key={m.model}><td className="ltr text-xs">{m.model}</td><td className="num">{fa(m.requests)}</td><td className="num">{pct(m.success, m.requests)}</td><td className="num">{compact((m.promptTokens ?? 0) + (m.completionTokens ?? 0))}</td><td className="num ltr text-left">{usd(m.cost)}</td></tr>))}</tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ) : null}
       </div>
     </Modal>
   );

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useApi, useDebounced } from '../lib/hooks';
 import { del } from '../lib/api';
 import { dateTime, fa } from '../lib/format';
-import { Badge, Button, Card, EmptyState, ErrorBanner, Loading, PageHeader, Pagination, SearchInput, Select, useConfirm, useToast } from '../components/ui';
+import { Badge, Button, Card, EmptyState, ErrorBanner, HeaderExtra, Loading, PageHeader, Pagination, SearchInput, Select, Tabs, useConfirm, useToast } from '../components/ui';
+import { RequestsPage } from './Requests';
 
 const LEVEL: Record<string, { label: string; tone: 'default' | 'blue' | 'warn' | 'bad' }> = {
   debug: { label: 'Debug', tone: 'default' },
@@ -12,6 +13,15 @@ const LEVEL: Record<string, { label: string; tone: 'default' | 'blue' | 'warn' |
 };
 
 export function LogsPage() {
+  const [tab, setTab] = useState<'requests' | 'events'>(() => (window.location.hash.includes('events') ? 'events' : 'requests'));
+  return (
+    <HeaderExtra.Provider value={<Tabs value={tab} onChange={setTab} items={[{ value: 'requests', label: 'درخواست‌های API' }, { value: 'events', label: 'رخدادهای سیستم' }]} />}>
+      {tab === 'requests' ? <RequestsPage /> : <EventsPage />}
+    </HeaderExtra.Provider>
+  );
+}
+
+function EventsPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const [page, setPage] = useState(1);
@@ -30,7 +40,7 @@ export function LogsPage() {
     <>
       <PageHeader
         eyebrow="System events"
-        title="گزارش‌ها"
+        title="رخدادهای سیستم"
         desc="رخدادهای سیستم: خطاهای Provider، تغییر وضعیت Circuit Breaker، ورود مدیر، تغییر تنظیمات و بررسی سلامت. اطلاعات محرمانه پیش از ذخیره حذف می‌شوند."
         actions={
           <>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { del, post, put } from '../lib/api';
 import { fa, ms, usd, compact } from '../lib/format';
+import { TestResultView, TestStatusBadge } from '../components/TestResult';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, SearchInput, Select, Tabs, Toggle, useConfirm, useToast, cx } from '../components/ui';
 
 const CATEGORIES: Record<string, string> = { chat: 'چت', embedding: 'Embedding', image: 'تصویر', audio: 'صوت', other: 'سایر' };
@@ -40,6 +41,10 @@ interface ModelRow {
   contextLength: number | null;
   fallbackModel: string | null;
   source: string;
+  testStatus: string | null;
+  testAt: number | null;
+  testLatencyMs: number | null;
+  testError: string | null;
 }
 
 export function ModelsPage() {
@@ -61,6 +66,8 @@ function ModelsTab() {
   const [prov, setProv] = useState('');
   const [cat, setCat] = useState('');
   const [status, setStatus] = useState('');
+  const [access, setAccess] = useState('');
+  const [syncing, setSyncing] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<ModelRow | 'new' | null>(null);
   const [testing, setTesting] = useState<number | null>(null);
@@ -73,9 +80,47 @@ function ModelsTab() {
         (!s || m.publicName.toLowerCase().includes(s) || (m.displayName ?? '').toLowerCase().includes(s)) &&
         (!prov || String(m.providerId) === prov) &&
         (!cat || m.category === cat) &&
-        (!status || (status === 'on' ? m.enabled : !m.enabled))
+        (!status || (status === 'on' ? m.enabled : !m.enabled)) &&
+        (!access || (access === 'untested' ? !m.testStatus : access === 'ok' ? m.testStatus === 'ok' : !!m.testStatus && m.testStatus !== 'ok'))
     );
-  }, [data, q, prov, cat, status]);
+  }, [data, q, prov, cat, status, access]);
+
+  // Refresh: re-read /v1/models (or the adapter's equivalent) from every enabled provider
+  const refreshAll = async (pruneMissing: boolean) => {
+    const list = (providers.data ?? []).filter((p) => p.enabled && (!prov || String(p.id) === prov));
+    if (!list.length) return toast('Provider فعالی وجود ندارد', 'bad');
+    if (pruneMissing && !(await confirm({ title: 'همگام‌سازی کامل', message: 'مدل‌های «خودکار» که Provider دیگر گزارش نمی‌کند حذف می‌شوند (مدل‌های دستی حفظ می‌شوند). ادامه می‌دهید؟', confirmText: 'همگام‌سازی', danger: true }))) return;
+    setSyncing(true);
+    const out: string[] = [];
+    let missing = 0;
+    for (const p of list) {
+      try {
+        const r = await post(`/api/admin/providers/${p.id}/sync-models`, { pruneMissing });
+        out.push(`${p.name}: ${fa(r.added)} جدید${r.removed ? `، ${fa(r.removed)} حذف` : ''}`);
+        missing += r.missing ?? 0;
+      } catch (e) {
+        out.push(`${p.name}: خطا`);
+        toast(`${p.name}: ${(e as Error).message}`, 'bad');
+      }
+    }
+    setSyncing(false);
+    toast(out.join(' · ') + (missing ? ` — ${fa(missing)} مدل دیگر گزارش نمی‌شوند` : ''));
+    reload();
+  };
+
+  const testSelected = async () => {
+    setSyncing(true);
+    try {
+      const r = await post('/api/admin/model-tests/batch', { modelIds: [...selected], onlyEnabled: false });
+      const ok = r.results.filter((x: any) => x.success && x.valid).length;
+      toast(`تست گروهی: ${fa(ok)} از ${fa(r.results.length)} مدل در دسترس`, ok === r.results.length ? 'ok' : 'bad');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'bad');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const bulk = async (action: 'enable' | 'disable' | 'delete') => {
     if (action === 'delete' && !(await confirm({ title: 'حذف مدل‌ها', message: `${fa(selected.size)} مدل حذف شود؟`, confirmText: 'حذف', danger: true }))) return;
@@ -110,11 +155,20 @@ function ModelsTab() {
             <option value="on">فعال</option>
             <option value="off">غیرفعال</option>
           </Select>
-          <Button variant="primary" icon="plus" className="mr-auto" onClick={() => setEditing('new')} disabled={!providers.data?.length}>افزودن دستی</Button>
+          <Select className="w-auto" value={access} onChange={(e) => setAccess(e.target.value)} aria-label="فیلتر دسترسی">
+            <option value="">همهٔ دسترسی‌ها</option>
+            <option value="ok">در دسترس</option>
+            <option value="bad">خطا / نامعتبر</option>
+            <option value="untested">تست‌نشده</option>
+          </Select>
+          <Button icon="refresh" loading={syncing} onClick={() => refreshAll(false)} className="mr-auto" title="دریافت دوبارهٔ فهرست مدل‌ها از Providerها">Refresh مدل‌ها</Button>
+          <Button variant="ghost" icon="sync" disabled={syncing} onClick={() => refreshAll(true)} title="حذف مدل‌هایی که Provider دیگر گزارش نمی‌کند">همگام‌سازی کامل</Button>
+          <Button variant="primary" icon="plus" onClick={() => setEditing('new')} disabled={!providers.data?.length}>افزودن دستی</Button>
         </div>
         {selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/5 px-3 py-2 text-xs">
             <span>{fa(selected.size)} مورد انتخاب شده</span>
+            <Button size="sm" icon="play" loading={syncing} onClick={testSelected}>تست دسترسی</Button>
             <Button size="sm" onClick={() => bulk('enable')}>فعال‌سازی</Button>
             <Button size="sm" onClick={() => bulk('disable')}>غیرفعال‌سازی</Button>
             <Button size="sm" variant="danger" onClick={() => bulk('delete')}>حذف</Button>
@@ -132,6 +186,7 @@ function ModelsTab() {
                 <tr>
                   <th className="w-8"><input type="checkbox" aria-label="انتخاب همه" checked={allChecked} onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
                   <th>مدل</th>
+                  <th>دسترسی</th>
                   <th>دسته</th>
                   <th>قابلیت‌ها</th>
                   <th>اولویت</th>
@@ -154,6 +209,10 @@ function ModelsTab() {
                         {!m.providerEnabled && <Badge tone="warn">Provider غیرفعال</Badge>}
                       </div>
                     </td>
+                    <td title={m.testError ?? undefined}>
+                      <TestStatusBadge status={m.testStatus} at={m.testAt} />
+                      {m.testLatencyMs != null && <div className="num text-[10px] text-muted">{ms(m.testLatencyMs)}</div>}
+                    </td>
                     <td>{CATEGORIES[m.category] ?? m.category}</td>
                     <td>
                       <div className="flex max-w-[180px] flex-wrap gap-1">
@@ -169,11 +228,12 @@ function ModelsTab() {
                     <td><Toggle checked={m.enabled} label="فعال" onChange={async (v) => { try { await put(`/api/admin/models/${m.id}`, { enabled: v }); reload(); } catch (e) { toast((e as Error).message, 'bad'); } }} /></td>
                     <td>
                       <div className="flex justify-end gap-0.5">
-                        <IconButton icon={testing === m.id ? 'refresh' : 'play'} label="تست مدل" disabled={testing !== null} className={cx(testing === m.id && 'animate-spin')} onClick={async () => {
+                        <IconButton icon={testing === m.id ? 'refresh' : 'play'} label="تست دسترسی واقعی" disabled={testing !== null} className={cx(testing === m.id && 'animate-spin')} onClick={async () => {
                           setTesting(m.id);
                           try {
                             const r = await post(`/api/admin/models/${m.id}/test`);
                             setTestResult({ model: m.publicName, r });
+                            reload();
                           } catch (e) {
                             toast((e as Error).message, 'bad');
                           } finally {
@@ -198,18 +258,7 @@ function ModelsTab() {
       {editing && <ModelModal model={editing === 'new' ? null : editing} providers={providers.data ?? []} allModels={data ?? []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
       {testResult && (
         <Modal open onClose={() => setTestResult(null)} title={`نتیجهٔ تست — ${testResult.model}`}>
-          {testResult.r.ok ? (
-            <div className="space-y-2 text-sm">
-              <Badge tone="ok">موفق</Badge>
-              <div>Provider: <b className="ltr">{testResult.r.provider}</b> · زمان: <b>{ms(testResult.r.latencyMs)}</b></div>
-              <div className="ltr rounded-lg bg-panel2 p-3 text-xs">{testResult.r.output || '(خالی)'}</div>
-            </div>
-          ) : (
-            <div className="space-y-2 text-sm">
-              <Badge tone="bad">ناموفق ({fa(testResult.r.status)})</Badge>
-              <div className="ltr break-words rounded-lg bg-bad/10 p-3 text-xs text-bad">{testResult.r.error}</div>
-            </div>
-          )}
+          <TestResultView r={testResult.r} />
         </Modal>
       )}
     </>

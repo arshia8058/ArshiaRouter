@@ -58,9 +58,9 @@ export function RouterPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Routing policy"
-        title="مسیریابی"
-        desc="استراتژی انتخاب Provider، Retry، Fallback، Timeout، Circuit Breaker و پایش سلامت. تغییرات بلافاصله اعمال می‌شوند."
+        eyebrow="Settings · Router"
+        title="تنظیمات"
+        desc="Routing پیش‌فرض، Retry، Fallback، Timeout، Streaming، Circuit Breaker و پایش سلامت. تغییرات بلافاصله اعمال می‌شوند."
         actions={
           <>
             <Button icon="bolt" loading={hcBusy} onClick={async () => {
@@ -85,16 +85,20 @@ export function RouterPage() {
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="استراتژی و Fallback">
+            <Card title="Routing پیش‌فرض، Fallback و Streaming">
               <div className="space-y-4">
                 <Field label="استراتژی پیش‌فرض" hint={STRATEGY_DESC[form.strategy]}>
                   <Select value={form.strategy} onChange={(e) => set('strategy', e.target.value)}>
                     {Object.entries(STRATEGY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </Select>
                 </Field>
+                <Field label="مدل پیش‌فرض" hint="وقتی درخواست model ندارد یا «default» / «auto» می‌فرستد به این مدل، Alias یا Combo می‌رود. خالی = model الزامی است.">
+                  <Input className="ltr" value={form.defaultModel ?? ''} onChange={(e) => set('defaultModel', e.target.value)} placeholder="provider/model یا نام Combo" />
+                </Field>
                 <Row label="Failover به Provider/کلید دیگر" hint="در صورت خطای موقت، محدودیت نرخ یا خطای احراز هویت"><div className="flex justify-end"><Toggle checked={form.fallbackEnabled} onChange={(v) => set('fallbackEnabled', v)} /></div></Row>
                 <Row label="استفاده از مدل جایگزین (Fallback Model)" hint="زنجیرهٔ fallback تعریف‌شده روی هر مدل"><div className="flex justify-end"><Toggle checked={form.modelFallbackEnabled} onChange={(v) => set('modelFallbackEnabled', v)} /></div></Row>
                 <Row label="رد کردن مدل‌های ناسازگار" hint="مثلاً درخواست دارای Tools به مدلی که Tools ندارد نرود"><div className="flex justify-end"><Toggle checked={form.skipCapabilityMismatch} onChange={(v) => set('skipCapabilityMismatch', v)} /></div></Row>
+                <Row label="اجازهٔ Streaming (SSE)" hint="اگر خاموش باشد درخواست‌های stream:true با خطای 400 رد می‌شوند"><div className="flex justify-end"><Toggle checked={form.streamingEnabled ?? true} onChange={(v) => set('streamingEnabled', v)} /></div></Row>
                 <Row label="درخواست usage در Stream" hint="افزودن stream_options.include_usage برای شمارش دقیق توکن"><div className="flex justify-end"><Toggle checked={form.streamUsage} onChange={(v) => set('streamUsage', v)} /></div></Row>
               </div>
             </Card>

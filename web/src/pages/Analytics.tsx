@@ -1,23 +1,31 @@
 import { useState } from 'react';
 import { useApi } from '../lib/hooks';
 import { compact, dayOnly, fa, ms, pct, timeOnly, usd } from '../lib/format';
-import { Card, EmptyState, ErrorBanner, Loading, PageHeader, StatCard, Tabs } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, Loading, PageHeader, Select, StatCard, Tabs } from '../components/ui';
 import { AreaChart, BarList } from '../components/charts';
 
 type Range = '1h' | '24h' | '7d' | '30d';
 
 export function AnalyticsPage() {
   const [range, setRange] = useState<Range>('24h');
-  const { data, error, loading, reload } = useApi<any>(`/api/admin/analytics?range=${range}`, { interval: 30_000 });
+  const [keyId, setKeyId] = useState('');
+  const keys = useApi<any[]>('/api/admin/api-keys');
+  const { data, error, loading, reload } = useApi<any>(`/api/admin/analytics?range=${range}${keyId ? `&apiKeyId=${keyId}` : ''}`, { interval: 30_000 });
   const xLabel = (t: number) => (range === '7d' || range === '30d' ? dayOnly(t) : timeOnly(t));
   const t = data?.totals ?? {};
   return (
     <>
       <PageHeader
         eyebrow="Usage analytics"
-        title="آمار"
-        desc="مصرف توکن، هزینهٔ تخمینی و عملکرد Providerها، مدل‌ها و کلیدها."
-        actions={<Tabs value={range} onChange={setRange} items={[{ value: '1h', label: '۱ ساعت' }, { value: '24h', label: '۲۴ ساعت' }, { value: '7d', label: '۷ روز' }, { value: '30d', label: '۳۰ روز' }]} />}
+        title="مصرف و آمار"
+        desc="فقط از درخواست‌های واقعی: مصرف توکن، هزینهٔ تخمینی و عملکرد Providerها، مدل‌ها، Comboها و کلیدها."
+        actions={<>
+          <Select className="w-auto" value={keyId} onChange={(e) => setKeyId(e.target.value)} aria-label="فیلتر کلید API">
+            <option value="">همهٔ کلیدها</option>
+            {keys.data?.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+          </Select>
+          <Tabs value={range} onChange={setRange} items={[{ value: '1h', label: '۱ ساعت' }, { value: '24h', label: '۲۴ ساعت' }, { value: '7d', label: '۷ روز' }, { value: '30d', label: '۳۰ روز' }]} />
+        </>}
       />
       <ErrorBanner error={error} onRetry={reload} />
       {loading && !data ? (
@@ -78,6 +86,16 @@ export function AnalyticsPage() {
                   <table className="tbl">
                     <thead><tr><th>مدل</th><th>درخواست</th><th>موفقیت</th><th>پاسخ</th><th>هزینه</th></tr></thead>
                     <tbody>{data.models.map((m: any) => (<tr key={m.model}><td className="ltr text-xs">{m.model}</td><td className="num">{fa(m.requests)}</td><td className="num">{pct(m.success, m.requests)}</td><td className="num">{ms(m.avgLatency)}</td><td className="num ltr text-left">{usd(m.cost)}</td></tr>))}</tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+            <Card title="Combo Models" bodyClass="p-0">
+              {!data.combos?.length ? <EmptyState icon="combo" title="درخواستی به Comboها نرسیده" /> : (
+                <div className="table-wrap">
+                  <table className="tbl">
+                    <thead><tr><th>Combo</th><th>درخواست</th><th>موفقیت</th><th>Fallback</th><th>پاسخ</th><th>توکن</th></tr></thead>
+                    <tbody>{data.combos.map((c: any, i: number) => (<tr key={i}><td className="ltr text-xs">{c.name}</td><td className="num">{fa(c.requests)}</td><td className="num">{pct(c.success, c.requests)}</td><td className="num">{fa(c.fallbacks)}</td><td className="num">{ms(c.avgLatency)}</td><td className="num">{compact(c.tokens)}</td></tr>))}</tbody>
                   </table>
                 </div>
               )}

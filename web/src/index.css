@@ -3,34 +3,34 @@
 @tailwind utilities;
 
 :root {
-  --bg: 244 246 250;
+  --bg: 246 246 245;
   --side: 255 255 255;
   --panel: 255 255 255;
-  --panel2: 246 248 251;
-  --field: 250 251 253;
-  --line: 223 229 238;
-  --fg: 18 24 33;
-  --muted: 92 106 125;
-  --accent: 15 163 137;
+  --panel2: 244 244 243;
+  --field: 250 250 249;
+  --line: 226 226 223;
+  --fg: 23 23 23;
+  --muted: 105 105 100;
+  --accent: 222 92 44;
   --accent2: 46 120 230;
-  --ok: 18 160 120;
+  --ok: 22 163 90;
   --warn: 196 132 22;
   --bad: 214 64 78;
   color-scheme: light;
 }
 
 .dark {
-  --bg: 11 16 24;
-  --side: 9 14 21;
-  --panel: 18 26 37;
-  --panel2: 22 31 44;
-  --field: 14 22 33;
-  --line: 37 48 62;
-  --fg: 236 242 248;
-  --muted: 150 165 186;
-  --accent: 56 201 173;
-  --accent2: 87 157 246;
-  --ok: 56 201 173;
+  --bg: 17 17 17;
+  --side: 21 21 21;
+  --panel: 26 26 26;
+  --panel2: 33 33 33;
+  --field: 22 22 22;
+  --line: 44 44 44;
+  --fg: 236 236 236;
+  --muted: 150 150 146;
+  --accent: 236 110 62;
+  --accent2: 96 165 250;
+  --ok: 52 199 120;
   --warn: 242 184 75;
   --bad: 240 97 109;
   color-scheme: dark;
@@ -48,7 +48,13 @@ body {
 
 @layer components {
   .card {
-    @apply rounded-xl2 border border-line bg-panel;
+    @apply rounded-xl2 border border-line bg-panel transition-colors;
+  }
+  .card-hover {
+    @apply transition hover:border-accent/40 hover:bg-panel2/60;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium;
   }
   .input {
     @apply w-full rounded-lg border border-line bg-field px-3 py-2 text-sm text-fg outline-none transition placeholder:text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-60;
