@@ -21,6 +21,8 @@
 - [راه‌اندازی اولیه](#راهاندازی-اولیه)
 - [افزودن Provider](#افزودن-provider)
   - [Custom Provider](#custom-provider-ارائهدهندهٔ-سفارشی)
+  - [Google Gemini (Native API)](#google-gemini-native-api)
+  - [تشخیص پروتکل و تست کامل Provider](#تشخیص-پروتکل-و-تست-کامل-provider)
   - [استفاده در Hermes Agent](#استفاده-در-hermes-agent)
 - [افزودن مدل و Alias](#افزودن-مدل-و-alias)
 - [تست مدل‌ها (Model Testing)](#تست-مدلها-model-testing)
@@ -48,13 +50,17 @@
 - `POST /v1/chat/completions` با **Streaming واقعی (SSE)** بدون بافر؛ chunkها به محض رسیدن ارسال می‌شوند
 - `POST /v1/completions`، `/v1/embeddings`، `/v1/responses`، `/v1/images/generations`، `/v1/audio/speech`، `/v1/audio/transcriptions`، `/v1/audio/translations` (برای Adapterهایی که پشتیبانی می‌کنند)
 - `GET /v1/models` (مدل‌ها، Aliasها و Comboها)، `GET /v1/models/{id}`، `GET /health` و `GET /v1/health`
+- از 1.4.0 همهٔ این مسیرها **بدون `/v1` هم** در دسترس‌اند (`/models`، `/chat/completions` …)؛ کلاینت‌هایی مثل Hermes Agent که Base URL را بدون `/v1` ذخیره می‌کنند مستقیم کار می‌کنند
+- Tool Calling کامل (tool_calls، نتیجهٔ ابزار، حلقه‌های چندمرحله‌ای، Stream با deltaهای tool_call، usage و finish_reason) در همهٔ Adapterها
 - خطاها در فرمت استاندارد OpenAI؛ کلید اصلی Provider هرگز به کلاینت نمی‌رسد
 
 **Providerها (معماری Adapter)**
 - Adapter عمومی **OpenAI Compatible** (OpenAI، OpenRouter، Groq، DeepSeek، Together، Mistral، xAI، Gemini (OpenAI-compat)، Ollama، LM Studio، vLLM و …)
 - Adapter اختصاصی **Anthropic** با تبدیل کامل پیام‌ها، Tools، تصویر و Streaming به فرمت OpenAI
+- Adapter اختصاصی **Google Gemini (Native API)** از 1.4.0 — `generateContent`، Stream، Function Calling، تصویر و Embedding
 - چند کلید برای هر Provider، اولویت، وزن، سقف درخواست در دقیقه، Timeout اختصاصی، هدرهای سفارشی
 - تست اتصال (حتی پیش از ذخیره)، دریافت خودکار مدل‌ها، نمایش وضعیت و خطاهای اخیر
+- **تست کامل** هر Provider (اتصال، فهرست مدل، چت، Stream، Tool Calling) با زمان پاسخ، متن واقعی خطا و دستهٔ خطا؛ **تشخیص خودکار پروتکل** (اختیاری)
 
 **مدل‌ها**
 - دریافت خودکار و افزودن دستی، ویرایش، حذف، عملیات گروهی
@@ -369,12 +375,14 @@ node index.js --rollback --with-data     # + برگرداندن دیتابیس �
 
 1. پنل → **Providerها** → **افزودن Provider**
 2. یک **الگوی آماده** انتخاب کنید (OpenAI، Anthropic، OpenRouter، Groq، DeepSeek، Ollama، Pollinations و …) یا یکی از گزینه‌های «سفارشی».
-3. **نام Provider** را وارد کنید — هر نامی مجاز است (فارسی، فاصله، علامت‌ها؛ حداکثر ۶۴ نویسه)، فقط `/` نه، چون نام مدل‌ها به شکل `نام/مدل` است (مثلاً `openai/gpt-4o-mini`). نام‌ها بدون حساسیت به حروف بزرگ/کوچک یکتا هستند.
+3. **نام Provider** را وارد کنید — هر نامی مجاز است (فارسی، فاصله، علامت‌ها؛ حداکثر ۱۲۸ نویسه)، فقط `/` نه، چون نام مدل‌ها به شکل `نام/مدل` است (مثلاً `openai/gpt-4o-mini`). نام‌ها بدون حساسیت به حروف بزرگ/کوچک یکتا هستند.
 4. **پروتکل API**، **Base URL** (هر دامنه‌ای؛ لیست سفید ندارد) و **API Key** را وارد کنید.
 5. **تست اتصال** را بزنید، سپس **افزودن** — اگر سرویس لیست مدل داشته باشد، مدل‌ها خودکار دریافت می‌شوند.
 
 - برای چند کلید روی یک Provider از «افزودن کلید» استفاده کنید؛ Router بینشان Failover و پخش بار انجام می‌دهد.
-- برای Ollama/LM Studio/سرور شخصی روی همان سرور یا شبکهٔ داخلی (LAN)، ابتدا در **تنظیمات** گزینهٔ «اجازهٔ آدرس‌های محلی/خصوصی» را روشن کنید. این گزینه به‌صورت پیش‌فرض خاموش است تا جلوی SSRF (دسترسی به `127.0.0.1`، `10.x`، `192.168.x`، `169.254.169.254` و …) گرفته شود؛ آدرس‌ها هنگام اتصال هم دوباره بررسی می‌شوند (ضد DNS-rebinding). فقط اگر به پنل اعتماد دارید و سرویس محلی دارید روشنش کنید.
+- برای Ollama/LM Studio/سرور شخصی روی همان سرور یا شبکهٔ داخلی (LAN)، ابتدا در **تنظیمات** گزینهٔ «اجازهٔ آدرس‌های محلی/خصوصی برای Providerها» را روشن کنید. این گزینه به‌صورت پیش‌فرض خاموش است تا جلوی SSRF (دسترسی به `127.0.0.1`، `10.x`، `172.16–31.x`، `192.168.x`، `::1` و …) گرفته شود؛ آدرس‌ها هنگام اتصال هم دوباره بررسی می‌شوند (ضد DNS-rebinding) و شکل‌های IPv6 نگاشت‌شده (مثل `[::ffff:7f00:1]`) هم تشخیص داده می‌شوند. فقط اگر به پنل اعتماد دارید و سرویس محلی دارید روشنش کنید.
+- **همیشه مسدود (حتی با روشن بودن این گزینه):** آدرس‌های link-local (`169.254.0.0/16`، `fe80::/10`) و سرویس‌های Metadata ابری (`169.254.169.254`، `169.254.170.2`، `100.100.100.200`، `fd00:ec2::254`، `metadata.google.internal` …).
+- اگر Base URL یک Provider دارای کلید را به دامنهٔ دیگری تغییر دهید، پنل پیش از ذخیره تأیید می‌گیرد که کلیدهای ذخیره‌شده به آدرس جدید فرستاده شوند (جلوگیری از نشت کلید).
 - برای OpenRouter می‌توانید هدرهای `HTTP-Referer` و `X-Title` را در «هدرهای اختصاصی» اضافه کنید.
 
 ### Custom Provider (ارائه‌دهندهٔ سفارشی)
@@ -383,7 +391,8 @@ node index.js --rollback --with-data     # + برگرداندن دیتابیس �
 
 | زبانه | تنظیم | توضیح |
 |---|---|---|
-| عمومی | پروتکل | `OpenAI Compatible`، `Anthropic` (سازگار با Messages API) یا `Custom HTTP` |
+| عمومی | پروتکل | `OpenAI Compatible`، `Anthropic` (سازگار با Messages API)، `Gemini (Native)` یا `Custom HTTP` — انتخاب دستی است؛ دکمهٔ «تشخیص» اختیاری است |
+| عمومی | یادداشت / توضیحات | متن آزاد؛ روی کارت Provider نمایش داده می‌شود |
 | عمومی | مدل پیش‌فرض | با درخواست مدل به نام خود Provider (مثلاً `"model": "MyProvider"`) استفاده می‌شود؛ همچنین در تست اتصال و «پیام تست» |
 | عمومی | Model IDهای دستی | هر خط یک مدل؛ برای سرویس‌هایی که لیست مدل ندارند |
 | احراز هویت | روش ارسال کلید | `Bearer` / هدر سفارشی (نام + پیشوند اختیاری، مثل `api-key` یا `Token `) / پارامتر Query (مثل `?key=`) / بدون کلید |
@@ -424,38 +433,91 @@ node index.js --rollback --with-data     # + برگرداندن دیتابیس �
 
 **نمونهٔ واقعی بدون کلید — Pollinations:** الگوی «Pollinations» (پروتکل OpenAI Compatible، Base URL: `https://text.pollinations.ai/openai`، بدون API Key) را انتخاب کنید و مدل پیش‌فرض را `openai` بگذارید. سرویس رایگان است و محدودیت تقریباً یک درخواست در هر ۴۵ ثانیه دارد. اسکریپت `node tests/real/pollinations_check.mjs` همین مسیر را واقعی اجرا می‌کند.
 
+### Google Gemini (Native API)
+
+از 1.4.0، علاوه بر حالت OpenAI-compatible گوگل، Adapter اختصاصی **Gemini Native** وجود دارد:
+
+- الگوی **«Google Gemini (Native API)»** — Base URL: `https://generativelanguage.googleapis.com/v1beta`، کلید از Google AI Studio. برای سرورهای واسط سازگار با Gemini از الگوی **«سفارشی (Gemini Native)»** استفاده کنید.
+- کلید با هدر `x-goog-api-key` (یا در صورت انتخاب، پارامتر `?key=`) فرستاده می‌شود.
+- فهرست مدل از `models.list` خوانده می‌شود (فقط مدل‌هایی که `generateContent` دارند؛ مدل‌های Embedding جدا دسته‌بندی می‌شوند). شناسهٔ مدل بدون پیشوند `models/` نمایش داده می‌شود.
+- پشتیبانی: `generateContent` و `streamGenerateContent?alt=sse`، `systemInstruction`، تصویر (`inlineData`)، Function Calling (تبدیل JSON Schema ابزارها به Schema گوگل)، `tool_choice`، نتیجهٔ ابزار (`functionResponse`)، حفظ `thoughtSignature` در حلقه‌های ابزار، finish_reason و usage، و `/v1/embeddings` (batchEmbedContents).
+- خطای `400 API_KEY_INVALID` گوگل به‌عنوان خطای احراز هویت شناخته می‌شود (Failover به کلید بعدی و Circuit Breaker).
+- **توجه:** این Adapter بر اساس مستندات REST گوگل و با سرور شبیه‌ساز (`scripts/mock-llm.mjs`) و تست‌های خودکار بررسی شده است؛ با API واقعی گوگل (کلید واقعی) هنوز تست نشده است.
+
+### تشخیص پروتکل و تست کامل Provider
+
+**تشخیص پروتکل (اختیاری):** در فرم Provider کنار فهرست «پروتکل API» دکمهٔ **«تشخیص»** هست. ArshiaRouter با Base URL و کلیدی که وارد کرده‌اید، فهرست مدل هر پروتکل را واقعاً درخواست می‌کند (OpenAI با `Bearer`، Anthropic با `x-api-key` + `anthropic-version`، Gemini با `x-goog-api-key`)؛ هم روی آدرس همان‌طور که نوشته‌اید و هم با `/v1` یا `/v1beta`. پروتکل فقط وقتی تشخیص داده می‌شود که **شکل پاسخ** خودش برگردد — هرگز از روی نام Provider. انتخاب دستی همچنان پیش‌فرض است.
+
+**تست کامل:** روی هر کارت Provider دکمهٔ **«تست کامل»** پنج بررسی واقعی انجام می‌دهد:
+
+| بررسی | چه چیزی |
+|---|---|
+| اتصال + فهرست مدل | درخواست واقعی به مسیر مدل‌ها؛ پاسخ HTML یا JSON غیرفهرستی به‌عنوان خطا گزارش می‌شود (نه «موفق، ۰ مدل») |
+| چت | یک درخواست کوچک واقعی به مدل پیش‌فرض/انتخابی |
+| Stream | دریافت SSE و بررسی chunkها |
+| Tool Calling | حلقهٔ دومرحله‌ای واقعی: فراخوانی ابزار ← ارسال نتیجه ← پاسخ نهایی |
+
+برای هر بررسی زمان پاسخ، وضعیت HTTP، متن واقعی خطای سرویس، **دستهٔ خطا** و راهنمای فارسی نمایش داده می‌شود. نتیجهٔ آخرین تست کامل روی کارت Provider می‌ماند. تا پایان یک تست، تست دوم همان Provider پذیرفته نمی‌شود (409). در Admin API: `POST /api/admin/providers/:id/diagnose` و `POST /api/admin/providers/detect`.
+
+**دسته‌های خطا** (در تست اتصال، تست کامل و تست مدل):
+
+| دسته | معنی |
+|---|---|
+| `auth` | کلید نامعتبر/منقضی (401/403، یا 400 با پیام کلید نامعتبر مثل `API_KEY_INVALID`) |
+| Hermes: «returned text/html instead of a JSON model list» یا 404 | به 1.4.0 به‌روزرسانی کنید (مسیرهای بدون `/v1`)، یا `/v1` را به Base URL اضافه کنید |
+| Hermes با Pollinations یا سرویس کوچک: `HTTP 413` / «too large» | تعداد ابزارها را کم کنید: `hermes chat -t terminal` |
+| تست کامل یک دستهٔ خطا نشان می‌دهد | جدول [دسته‌های خطا](#تشخیص-پروتکل-و-تست-کامل-provider) را ببینید |
+| `model_not_found` | سرویس در دسترس است ولی این مدل را نمی‌شناسد |
+| `base_url` | آدرس اشتباه (404، یا صفحهٔ HTML به‌جای API) |
+| `protocol_mismatch` | پروتکل انتخاب‌شده با سرویس جور نیست (پاسخ غیر JSON، 405/415/501، فیلد ناشناخته) |
+| `dns` / `connection_refused` / `timeout` / `tls` | نام دامنه پیدا نشد / پورت بسته / مهلت تمام شد / خطای گواهی |
+| `ssrf_blocked` | آدرس داخلی/خصوصی یا Metadata مسدود شد (بخش امنیت) |
+| `rate_limit` / `quota` | محدودیت نرخ (429) / اتمام اعتبار (402 یا 429 با پیام سهمیه) |
+| `provider_down` | خطای 5xx یا قطع اتصال از سمت سرویس |
+| `bad_request` / `unsupported` | درخواست نامعتبر / قابلیت (مثلاً Tool Calling) پشتیبانی نمی‌شود |
+
+صفحهٔ مدل‌ها هم مدل‌های **«قابل اجرا در API»** را از مدل‌هایی که **«فقط فهرست»** هستند (گزارش‌شده ولی هنوز موفق تست نشده) جدا نشان می‌دهد.
+
 ### استفاده در Hermes Agent
 
-[Hermes Agent](https://hermes-agent.nousresearch.com/docs/integrations/providers) (Nous Research) با هر Endpoint سازگار با OpenAI کار می‌کند. طبق مستندات آن:
+[Hermes Agent](https://hermes-agent.nousresearch.com/docs/integrations/providers) (Nous Research) با هر Endpoint سازگار با OpenAI کار می‌کند. این راه‌اندازی با Hermes واقعی (`vgit.8d68239`) آزموده شده است: فهرست مدل‌ها و Comboها، گفتگوی چندنوبتی، Stream و حلقهٔ ابزار (اجرای ابزار `terminal` و برگرداندن نتیجه به مدل) از طریق ArshiaRouter.
 
 روش تعاملی:
 
 ```bash
 hermes model
 # گزینهٔ "Custom endpoint (self-hosted / VLLM / etc.)" را انتخاب کنید و وارد کنید:
-#   API base URL: https://router.example.com/v1     ← آدرس ArshiaRouter شما + /v1
+#   API base URL: https://router.example.com/v1     ← آدرس ArshiaRouter؛ با /v1 یا بدون آن (هر دو کار می‌کنند)
 #   API key:      ar-xxxxxxxxxxxxxxxx               ← کلید ساخته‌شده در صفحهٔ «کلیدهای API»
-#   Model name:   آکمه Acme/acme-small              ← هر مدلی از /v1/models، یک Combo یا Alias
+#   Model name:   MyProvider/my-model               ← هر مدلی از /v1/models، یک Combo یا Alias
 ```
 
 یا مستقیم در `~/.hermes/config.yaml`:
 
 ```yaml
 model:
-  default: "MyProvider/my-model"
+  default: "MyProvider/my-model"      # یا نام یک Combo، مثلاً "my-combo"
   provider: custom
-  base_url: https://router.example.com/v1
+  base_url: https://router.example.com/v1   # https://router.example.com هم کار می‌کند
   api_key: ar-xxxxxxxxxxxxxxxx
   # key_env: ARSHIA_API_KEY   # به‌جای api_key: نام متغیر محیطی حاوی کلید
 ```
 
+- **Base URL با یا بدون `/v1`:** از 1.4.0 همهٔ مسیرهای API در ریشه هم پاسخ می‌دهند. پیش از آن، Hermes با Base URL بدون `/v1` خطای «returned text/html instead of a JSON model list» یا `HTTP 404` می‌گرفت.
+- شناسهٔ مدل دقیقاً همان‌طور که در `/v1/models` آمده به Provider می‌رسد (حتی با `/` و `:`، مثل `MyProvider/vendor/model:free`).
+- **Providerهای با Context کوچک:** Hermes به‌طور پیش‌فرض تعریف ده‌ها ابزار را در هر درخواست می‌فرستد. سرویس‌هایی با سقف کوچک (مثلاً سطح رایگان **Pollinations** درخواست‌های بزرگ‌تر از ۱۶٬۰۰۰ نویسه را با `HTTP 413` رد می‌کند) با این حجم کار نمی‌کنند؛ ArshiaRouter پیام خطای اصلی سرویس را بدون تغییر برمی‌گرداند. با گزینهٔ `-t` (toolsets) فقط ابزارهای لازم را فعال کنید:
+
+  ```bash
+  hermes chat -t terminal -q "..."        # فقط ابزار terminal
+  ```
+
 - طبق FAQ مستندات Hermes، حداقل Context length آن ۶۴٬۰۰۰ توکن است؛ اگر پرسیده شد، عدد واقعی مدل انتخابی را وارد کنید.
 - Hermes به‌صورت پیش‌فرض Stream می‌کند؛ ArshiaRouter برای Providerهای بدون Stream هم SSE استاندارد برمی‌گرداند.
-- اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000/v1` کافی است.
+- اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000` (یا `/v1`) کافی است. اگر سیستم Proxy دارد، `NO_PROXY=127.0.0.1` را تنظیم کنید تا درخواست‌های محلی از Proxy عبور نکنند.
 
 ### افزودن پروتکل/Adapter جدید (توسعه‌دهندگان)
 
-هر پروتکل یک ماژول است: فایلی در `server/src/adapters/` که رابط `ProviderAdapter` (`server/src/adapters/types.ts`) را پیاده‌سازی کند (ساخت درخواست، تبدیل پاسخ، مترجم Stream، دریافت مدل‌ها) و **یک خط** در آرایهٔ `BUILTIN_ADAPTERS` در `server/src/adapters/registry.ts`. پنل، Admin API، Gateway، موتور مسیریابی، تست سلامت، تست مدل و Backup همه از همین رجیستری می‌خوانند. برای مسیرها/احراز هویت/پارامترهای سفارشی از توابع `server/src/adapters/common.ts` استفاده کنید. `anthropic.ts` و `customHttp.ts` نمونه‌های کامل‌اند.
+هر پروتکل یک ماژول است: فایلی در `server/src/adapters/` که رابط `ProviderAdapter` (`server/src/adapters/types.ts`) را پیاده‌سازی کند (ساخت درخواست، تبدیل پاسخ، مترجم Stream، دریافت مدل‌ها) و **یک خط** در آرایهٔ `BUILTIN_ADAPTERS` در `server/src/adapters/registry.ts`. پنل، Admin API، Gateway، موتور مسیریابی، تست سلامت، تست مدل و Backup همه از همین رجیستری می‌خوانند. برای مسیرها/احراز هویت/پارامترهای سفارشی از توابع `server/src/adapters/common.ts` استفاده کنید. `anthropic.ts`، `gemini.ts` و `customHttp.ts` نمونه‌های کامل‌اند.
 
 ---
 
@@ -674,7 +736,9 @@ curl http://localhost:3000/v1/embeddings -H "Authorization: Bearer ar-YOUR_KEY" 
 - محافظت CSRF: درخواست‌های تغییردهنده نیاز به هدر اختصاصی و Origin یکسان دارند
 - کلیدهای Provider و هدرهای اختصاصی با **AES-256-GCM** رمزنگاری می‌شوند؛ کلیدهای API کاربران با SHA-256 hash می‌شوند
 - اعتبارسنجی همهٔ ورودی‌ها با zod؛ همهٔ کوئری‌ها پارامتری (prepared statements)
-- **SSRF:** فقط http/https، رد آدرس‌های خصوصی/loopback/link-local/metadata (مگر با اجازهٔ صریح)، بررسی IP مقصد در لحظهٔ اتصال (مقاوم در برابر DNS rebinding)، عدم دنبال کردن redirect
+- **SSRF:** فقط http/https، رد آدرس‌های خصوصی/loopback (مگر با گزینهٔ «اجازهٔ آدرس‌های محلی/خصوصی»)، رد **همیشگی** link-local و Metadata ابری (حتی با آن گزینه)، تشخیص شکل‌های IPv4 نگاشت‌شده در IPv6، بررسی IP مقصد در لحظهٔ اتصال (مقاوم در برابر DNS rebinding)، عدم دنبال کردن redirect
+- جداسازی کلیدها: کلید هر Provider فقط به آدرس همان Provider فرستاده می‌شود؛ تغییر دامنهٔ Base URL نیاز به تأیید دارد؛ کلید خام و هدرهای مخفی در هیچ پاسخ Admin API و خروجی Backup برنمی‌گردند
+- بیش از ۶۰ کلید API نامعتبر از یک IP در دقیقه ← `429 too_many_auth_failures`
 - محدودیت نرخ برای پنل و (اختیاری) برای `/v1`؛ CORS پیش‌فرض بسته
 - هدرهای امنیتی (CSP، `X-Frame-Options`، `nosniff`، `Referrer-Policy`)؛ حذف خودکار رشته‌های شبیه کلید از لاگ‌ها
 
@@ -719,6 +783,8 @@ npm run dev:web     # اجرای پنل در حالت توسعه (proxy به س�
 npm run package     # ساخت release/ArshiaRouter-v<version>.zip
 node scripts/smoke-release.mjs   # تست ZIP واقعی: Extract در پوشهٔ خالی، اجرا بدون node_modules، setup، چت، Restart
 node scripts/e2e-update.mjs      # (پس از npm run package) تست کامل به‌روزرسان با ZIP و پروسهٔ واقعی و GitHub شبیه‌سازی‌شده
+python3 tests/ui/mobile_forms.py # (پس از npm run build) شبیه‌سازی موبایل/لمسی: تایپ طولانی در همهٔ فیلدهای ۶ دیالوگ با باز شدن کیبورد و Pollهای دوره‌ای؛ فوکوس نباید از دست برود
+node scripts/mock-llm.mjs        # سرور شبیه‌ساز OpenAI/Anthropic/Gemini با حلقهٔ ابزار واقعی برای تست دستی (مثلاً با Hermes)
 python3 tests/ui/ui_check.py     # (پس از npm run build) همهٔ صفحات + دیالوگ Custom Provider در Chromium بی‌سر در عرض 390 و 1366: بدون خطای کنسول و اسکرول افقی + اسکرین‌شات
 ```
 

@@ -162,7 +162,7 @@ interface ProviderAdapter {
 - **Adapter `custom-http`** (`adapters/customHttp.ts`): قالب درخواست JSON پارس و پیمایش می‌شود (بدون eval)؛ Placeholder کامل نوع واقعی را قرار می‌دهد و مقدار undefined کلید را حذف می‌کند. پاسخ با `adapters/jsonpath.ts` (توکن‌ساز امن؛ `__proto__`/`constructor`/`prototype` رد می‌شوند؛ فقط کلیدهای own) به `chat.completion` تبدیل می‌شود. Stream به روش SSE یا NDJSON به chunkهای OpenAI تبدیل می‌شود؛ بدون Stream، موتور پاسخ JSON را به SSE تبدیل می‌کند.
 - قلاب‌های اختیاری جدید در `ProviderAdapter`: `canListModels(provider)` (اگر false باشد تست اتصال یک chat واقعی به مدل پیش‌فرض می‌فرستد) و `isStreamResponse(ctx, req, contentType)` (برای Stream غیر SSE مثل NDJSON). `parseListModels(json, provider)` تنظیمات Provider را هم می‌گیرد.
 - **Resolver**: نام خالی Provider (یا `provider/`) به `provider/defaultModel` تبدیل می‌شود (بعد از Alias/مدل‌های ثبت‌شده).
-- **نام Provider**: هر رشتهٔ ۱ تا ۶۴ نویسه بدون `/` و نویسهٔ کنترلی؛ یکتایی بدون حساسیت به حروف. هدرهای پاسخ `x-arshiarouter-*` برای نام‌های غیر ASCII percent-encode می‌شوند.
+- **نام Provider**: هر رشتهٔ ۱ تا ۱۲۸ نویسه (از 1.4.0؛ پیش‌تر ۶۴) بدون `/` و نویسهٔ کنترلی؛ یکتایی بدون حساسیت به حروف. هدرهای پاسخ `x-arshiarouter-*` برای نام‌های غیر ASCII percent-encode می‌شوند.
 - **SSRF**: Base URL محدودیت دامنه ندارد؛ آدرس‌های خصوصی/loopback/link-local/metadata به‌طور پیش‌فرض هم در اعتبارسنجی ایستا و هم هنگام اتصال (DNS lookup) مسدودند و با تنظیم `allowPrivateProviderUrls` (پنل → تنظیمات) برای میزبان‌های خودمیزبان/LAN باز می‌شوند. مسیرهای سفارشی فقط نسبی‌اند (بدون scheme، `//` یا `..`) تا نتوانند میزبان را عوض کنند.
 - **Admin API**: `POST /api/admin/providers/test-draft` (همهٔ گزینه‌ها + `providerId` برای استفادهٔ مجدد از کلید/هدرهای ذخیره‌شده)، `POST /api/admin/providers/:id/test-message` (درخواست واقعی، ثبت در تاریخچهٔ تست مدل)، `GET /api/admin/adapters` (شامل لیست Placeholderها و قالب پیش‌فرض).
 
@@ -201,6 +201,7 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
 - `POST /v1/chat/completions` (stream و غیر stream)
 - `POST /v1/completions`، `POST /v1/embeddings`، `POST /v1/responses`، `POST /v1/images/generations`، `POST /v1/audio/speech`، `POST /v1/audio/transcriptions` (multipart، عبور خام) — برای Adapterهایی که پشتیبانی می‌کنند.
 - `GET /v1/models`، `GET /v1/models/:id`، `GET /v1/health`
+- از 1.4.0 هر Endpoint هم زیر `/v1` و هم در ریشه ثبت می‌شود (`/models`، `/chat/completions` …). `isGatewayUrl` هر دو شکل را Gateway می‌داند تا CORS، خطای OpenAI و 404 استاندارد (به‌جای بازگشت SPA) اعمال شود.
 - احراز هویت: `Authorization: Bearer ar-...` یا `x-api-key`.
 - خطاها در فرمت استاندارد OpenAI: `{ "error": { "message", "type", "code" } }`.
 - هدرهای پاسخ: `x-arshiarouter-provider`، `x-arshiarouter-model`، `x-arshiarouter-attempts`. کلید upstream هرگز در پاسخ یا لاگ نمی‌آید.
@@ -221,7 +222,9 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
 - Brute force: قفل تصاعدی بر اساس IP و نام کاربری.
 - Rate limit: محدودیت عمومی API مدیریت به ازای IP؛ RPM و سقف روزانه/توکن به ازای API Key.
 - اعتبارسنجی ورودی با zod؛ همهٔ کوئری‌ها پارامتری (prepared statements در هر دو درایور).
-- SSRF: فقط http/https؛ بررسی IP مقصد در زمان اتصال (lookup سفارشی undici، مقاوم در برابر DNS rebinding)؛ دسترسی به آدرس‌های خصوصی/loopback فقط با تنظیم صریح «اجازهٔ آدرس محلی».
+- SSRF: فقط http/https؛ بررسی IP مقصد در زمان اتصال (lookup سفارشی undici، مقاوم در برابر DNS rebinding)؛ دسترسی به آدرس‌های خصوصی/loopback فقط با تنظیم صریح «اجازهٔ آدرس محلی». از 1.4.0: شکل‌های IPv4-mapped / IPv4-compatible / NAT64 پیش از بررسی Decode می‌شوند و link-local و Metadata ابری همیشه (حتی با آن تنظیم) مسدودند (`security/ssrf.ts`).
+- جداسازی کلید: تغییر مبدأ Base URL یک Provider دارای راز نیاز به `confirmKeyTransfer` دارد؛ `test-draft` و `detect` راز ذخیره‌شده را فقط برای مبدأ خود Provider استفاده می‌کنند.
+- Gateway: بیش از ۶۰ کلید نامعتبر از یک IP در دقیقه ← `429 too_many_auth_failures`.
 - رمزنگاری: AES-256-GCM با کلید اصلی از `ARSHIA_SECRET_KEY` یا فایل `data/secret.key` (ساخته‌شده با مجوز 600).
 - CORS: پیش‌فرض بسته؛ فقط originهای مجاز در تنظیمات برای `/v1`.
 - هدرهای امنیتی: CSP، `X-Content-Type-Options`، `X-Frame-Options: DENY`، `Referrer-Policy`.
@@ -311,3 +314,25 @@ web/src/pages/UpdatePanel.tsx کارت «به‌روزرسانی» در تنظی
 مسیرهای محافظت‌شده: `data` (و پوشهٔ `DATA_DIR` اگر داخل پوشهٔ برنامه باشد)، `.env`، `node_modules`، `.git`، `.arshia-update*`. هیچ تغییر Schema دیتابیس در این نسخه وجود ندارد؛ تنظیمات به‌روزرسان در کلیدهای `state:update.*` جدول `settings` ذخیره می‌شوند (جزو Backup JSON نیستند).
 
 تست‌ها: `tests/unit/update.test.ts`، `tests/integration/update.test.ts`، و `scripts/e2e-update.mjs` (ZIP واقعی + پروسهٔ واقعی + GitHub شبیه‌سازی‌شدهٔ خصوصی؛ در CI ریلیز اجرا می‌شود).
+
+---
+
+## ۶. نسخهٔ 1.4 — Hermes، Gemini بومی، تست کامل Provider
+
+### ۶.۱ سازگاری کلاینت (Hermes Agent)
+Hermes ابتدا `{base}/models` را می‌خواند و `/chat/completions` را عیناً به Base URL اضافه می‌کند. Gateway حالا همهٔ مسیرها را در ریشه هم سرو می‌کند (`gateway/routes.ts`، `app.ts`). شناسهٔ مدل بدون تغییر به upstream می‌رسد (شامل `/` و `:`). tool_calls و نتیجهٔ ابزار در هر سه Adapter (OpenAI عبوری، Anthropic ترجمه‌ای، Gemini ترجمه‌ای) و در Combo با Fallback پشتیبانی می‌شوند. تست: `tests/integration/clientCompat.test.ts`؛ اجرای واقعی Hermes در گزارش ممیزی.
+
+### ۶.۲ Adapter `gemini` (`adapters/gemini.ts`)
+- مسیرها: `models.list` (فقط مدل‌های دارای `generateContent`؛ Embedding جدا)، `models/{m}:generateContent`، `:streamGenerateContent?alt=sse`، `:batchEmbedContents`.
+- تبدیل: `messages` ← `contents` + `systemInstruction`؛ تصویر ← `inlineData`؛ `tools` ← `functionDeclarations` با پاک‌سازی JSON Schema (`$ref`، آرایهٔ type، `additionalProperties` …)؛ `tool_choice` ← `functionCallingConfig`؛ پیام‌های `tool` ← `functionResponse`؛ `thoughtSignature` با LRU محدود و `extra_content.google.thought_signature` رفت‌وبرگشت می‌شود.
+- احراز هویت: `x-goog-api-key` (یا `?key=`). خطای `400 API_KEY_INVALID` در `router/errors.ts` = `auth`.
+- با API واقعی گوگل تست نشده؛ با `scripts/mock-llm.mjs` (شبیه‌ساز OpenAI/Anthropic/Gemini) و تست‌های خودکار بررسی شده است.
+
+### ۶.۳ تست کامل و دسته‌بندی خطا
+- `POST /api/admin/providers/:id/diagnose` (`checks`: connection، chat، stream، tools): درخواست‌های واقعی، زمان هر مرحله، وضعیت HTTP، متن خطای upstream (پاک‌شده)، دسته و راهنمای فارسی. خلاصه در `state provider-test:<id>` ذخیره و به‌صورت `lastTest` در فهرست Providerها برمی‌گردد. اجرای هم‌زمان برای یک Provider ← 409.
+- `diagnoseFailure()` در `router/errors.ts`: `auth`، `model_not_found`، `base_url`، `protocol_mismatch`، `dns`، `connection_refused`، `timeout`، `tls`، `ssrf_blocked`، `rate_limit`، `quota`، `provider_down`، `bad_request`، `unsupported`، `unknown`. Probe فهرست مدل، پاسخ HTML و JSON غیرفهرستی را خطا گزارش می‌کند.
+- `POST /api/admin/providers/detect`: برای هر پروتکل یک GET واقعی فهرست مدل با احراز هویت بومی همان پروتکل، روی آدرس واردشده و با `/v1` یا `/v1beta`؛ تطبیق فقط بر اساس شکل پاسخ.
+
+### ۶.۴ پنل موبایل
+`Modal` (`web/src/components/ui.tsx`): `onClose` از طریق ref (Effect باز شدن فقط یک بار در هر باز شدن اجرا می‌شود؛ پیش‌تر Poll دوره‌ای صفحه با onClose جدید Effect را دوباره اجرا و فوکوس را به دکمهٔ بستن منتقل می‌کرد ← بسته شدن کیبورد)، عدم دزدیدن فوکوسی که داخل دیالوگ است، فوکوس روی خود دیالوگ در دستگاه‌های لمسی، اندازه بر اساس `visualViewport`، بدنهٔ اسکرول‌شونده و Footer چسبان با Safe-area؛ `interactive-widget=resizes-content` در `web/index.html`. تست: `tests/ui/mobile_forms.py` (Playwright، شبیه‌سازی لمسی و باز شدن کیبورد).
+
