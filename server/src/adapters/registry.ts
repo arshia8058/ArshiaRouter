@@ -2,6 +2,7 @@ import type { ProviderAdapter, ProviderPreset } from './types.js';
 import { openaiCompatibleAdapter } from './openai.js';
 import { anthropicAdapter } from './anthropic.js';
 import { customHttpAdapter } from './customHttp.js';
+import { geminiAdapter } from './gemini.js';
 
 /**
  * Adapter (protocol plugin) registry. A new protocol is ONE module that implements
@@ -23,7 +24,7 @@ export function listAdapters(): ProviderAdapter[] {
   return [...adapters.values()];
 }
 
-export const BUILTIN_ADAPTERS: ProviderAdapter[] = [openaiCompatibleAdapter, anthropicAdapter, customHttpAdapter];
+export const BUILTIN_ADAPTERS: ProviderAdapter[] = [openaiCompatibleAdapter, anthropicAdapter, geminiAdapter, customHttpAdapter];
 for (const a of BUILTIN_ADAPTERS) registerAdapter(a);
 
 /** Presets only pre-fill the form; they all use a registered adapter. */
@@ -35,6 +36,7 @@ export const PRESETS: ProviderPreset[] = [
   { id: 'deepseek', label: 'DeepSeek', adapter: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1' },
   { id: 'together', label: 'Together AI', adapter: 'openai-compatible', baseUrl: 'https://api.together.xyz/v1' },
   { id: 'mistral', label: 'Mistral', adapter: 'openai-compatible', baseUrl: 'https://api.mistral.ai/v1' },
+  { id: 'gemini-native', label: 'Google Gemini (Native API)', adapter: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'gemini', label: 'Google Gemini (OpenAI-compatible)', adapter: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   { id: 'xai', label: 'xAI', adapter: 'openai-compatible', baseUrl: 'https://api.x.ai/v1' },
   { id: 'ollama', label: 'Ollama (محلی)', adapter: 'openai-compatible', baseUrl: 'http://127.0.0.1:11434/v1', local: true },
@@ -42,5 +44,6 @@ export const PRESETS: ProviderPreset[] = [
   { id: 'pollinations', label: 'Pollinations (رایگان، بدون کلید)', adapter: 'openai-compatible', baseUrl: 'https://text.pollinations.ai/openai' },
   { id: 'custom', label: 'سفارشی (OpenAI Compatible)', adapter: 'openai-compatible', baseUrl: '' },
   { id: 'custom-anthropic', label: 'سفارشی (Anthropic Compatible)', adapter: 'anthropic', baseUrl: '' },
+  { id: 'custom-gemini', label: 'سفارشی (Gemini Native)', adapter: 'gemini', baseUrl: '' },
   { id: 'custom-http', label: 'سفارشی (Custom HTTP)', adapter: 'custom-http', baseUrl: '' }
 ];

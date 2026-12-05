@@ -67,6 +67,10 @@ export function classifyHttpError(status: number, body: string, headers: Record<
     return { ...base, kind: 'quota', retrySame: false, failover: true, countsForCircuit: false };
   }
   if (status === 429) return { ...base, kind: 'rate_limit', retrySame: false, failover: true, countsForCircuit: false };
+  // Gemini answers an invalid key with 400 INVALID_ARGUMENT + reason API_KEY_INVALID
+  if (status === 400 && /API_KEY_INVALID|API key not valid|API key expired/i.test(`${message} ${body.slice(0, 2000)}`)) {
+    return { ...base, kind: 'auth', retrySame: false, failover: true, countsForCircuit: true };
+  }
   if (status === 401 || status === 403) return { ...base, kind: 'auth', retrySame: false, failover: true, countsForCircuit: true };
   if (status === 404) return { ...base, kind: 'model_unavailable', retrySame: false, failover: true, countsForCircuit: false };
   if (status === 408 || status === 409 || status === 425 || status >= 500) {
