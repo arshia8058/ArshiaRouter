@@ -180,7 +180,7 @@ README-INSTALL.md راهنمای کوتاه نصب
 ```bash
 mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
 # فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
-unzip ArshiaRouter-v1.2.0.zip
+unzip ArshiaRouter-v1.2.1.zip
 node index.js                 # پورت پیش‌فرض 3000
 PORT=8080 node index.js       # پورت دلخواه
 ```
