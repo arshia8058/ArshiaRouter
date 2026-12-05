@@ -232,7 +232,7 @@ try {
   publish(next, nextZip);
   let r = await req('POST', '/api/admin/update/check', {}, cookie);
   assert(r.status === 502 && r.json.code === 'github_token_required', `private repo without token → ${r.status} ${r.json?.code}`);
-  ok('private repo without token → clear Persian "token required" error');
+  ok('private repo (fork) without token → clear Persian 404 error');
   r = await req('PUT', '/api/admin/update/config', { token: TOKEN }, cookie);
   assert(r.status === 200 && !JSON.stringify(r.json).includes(TOKEN), 'token saved, not echoed');
   r = await req('POST', '/api/admin/update/check', {}, cookie);

@@ -355,10 +355,10 @@ function UpdateSource({ config, onSaved }: { config: any; onSaved: () => void })
         <Input className="ltr" value={repo} disabled={repoEnv} onChange={(e) => setRepo(e.target.value)} placeholder="arshia8058/ArshiaRouter" />
       </Field>
       <Field
-        label="توکن GitHub (برای مخزن خصوصی)"
-        hint={tokenEnv ? 'از متغیر محیطی UPDATE_GITHUB_TOKEN خوانده می‌شود' : config.tokenSet ? `ذخیره شده (${config.tokenHint ?? '…'}) — به‌صورت رمزنگاری‌شده؛ هرگز نمایش داده نمی‌شود. برای تغییر، توکن جدید را وارد کنید.` : 'توکن Fine-grained فقط‌خواندنی با دسترسی Contents: Read-only روی همین مخزن. راهنما در README.'}
+        label="توکن GitHub (اختیاری)"
+        hint={tokenEnv ? 'از متغیر محیطی UPDATE_GITHUB_TOKEN خوانده می‌شود' : config.tokenSet ? `ذخیره شده (${config.tokenHint ?? '…'}) — به‌صورت رمزنگاری‌شده؛ هرگز نمایش داده نمی‌شود. برای تغییر، توکن جدید را وارد کنید.` : 'لازم نیست — مخزن عمومی است و بدون توکن کار می‌کند (سقف GitHub بدون توکن: ۶۰ درخواست در ساعت برای هر IP). فقط برای فورک خصوصی یا سقف درخواست بیشتر: توکن Fine-grained فقط‌خواندنی (Contents: Read-only). راهنما در README.'}
       >
-        <Input className="ltr" type="password" autoComplete="off" disabled={tokenEnv} value={token} onChange={(e) => setToken(e.target.value)} placeholder={config.tokenSet ? '••••••••' : 'github_pat_…'} />
+        <Input className="ltr" type="password" autoComplete="off" disabled={tokenEnv} value={token} onChange={(e) => setToken(e.target.value)} placeholder={config.tokenSet ? '••••••••' : 'اختیاری — github_pat_…'} />
       </Field>
       <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
         <div>

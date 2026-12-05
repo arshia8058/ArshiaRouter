@@ -140,6 +140,19 @@ describe('GitHub release client (mock API)', () => {
     const e = await fetchLatestRelease({ repo: 'owner/repo', apiBase: gh.url }).catch((x) => x);
     expect(e.code).toBe('github_token_required');
     expect(e.message).toContain('توکن');
+    // the main repo is public: the message must not claim a token is always required
+    expect(e.message).toContain('عمومی است و توکن لازم ندارد');
+    expect(e.message).toContain('فورک خصوصی');
+  });
+
+  it('rate limit without a token mentions the 60/hour unauthenticated limit and that a token is optional', async () => {
+    const { githubError } = await import('../../server/src/update/github.js');
+    const res = { headers: new Headers({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1800000000' }) };
+    const anon = githubError(403, false, 'owner/repo', res);
+    expect(anon.code).toBe('github_rate_limited');
+    expect(anon.message).toContain('۶۰ درخواست در ساعت');
+    expect(anon.message).toContain('اختیاری');
+    expect(githubError(403, true, 'owner/repo', res).message).not.toContain('۶۰');
   });
 
   it('wrong token → 401 message; valid token → release with asset, token sent as Bearer', async () => {

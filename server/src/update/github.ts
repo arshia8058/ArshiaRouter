@@ -54,8 +54,8 @@ function headers(o: GithubOptions, accept: string): Record<string, string> {
 export function githubError(status: number, hasToken: boolean, repo: string, res?: { headers: Headers }): UpdateError {
   if (status === 404) {
     return hasToken
-      ? new UpdateError('github_not_found', `مخزن «${repo}» یا ریلیز منتشرشده‌ای در آن پیدا نشد. اگر مخزن خصوصی است، مطمئن شوید توکن به همین مخزن دسترسی «Contents: Read-only» دارد و حداقل یک Release (غیر Draft) منتشر شده است.`, 502)
-      : new UpdateError('github_token_required', `مخزن «${repo}» پیدا نشد. اگر مخزن خصوصی است (حالت پیش‌فرض ArshiaRouter)، GitHub بدون توکن پاسخ 404 می‌دهد: یک توکن Fine-grained فقط‌خواندنی (Contents: Read-only) برای همین مخزن بسازید و در بخش به‌روزرسانی ذخیره کنید.`, 502);
+      ? new UpdateError('github_not_found', `مخزن «${repo}» یا ریلیز منتشرشده‌ای در آن پیدا نشد (404). نام مخزن (owner/repo) را بررسی کنید و مطمئن شوید حداقل یک Release (غیر Draft) منتشر شده است. اگر از یک فورک خصوصی به‌روزرسانی می‌کنید، توکن باید به همان مخزن دسترسی «Contents: Read-only» داشته باشد.`, 502)
+      : new UpdateError('github_token_required', `مخزن «${repo}» یا ریلیز منتشرشده‌ای در آن پیدا نشد (404). نام مخزن (owner/repo) را بررسی کنید؛ مخزن اصلی ArshiaRouter عمومی است و توکن لازم ندارد. فقط اگر از یک فورک خصوصی به‌روزرسانی می‌کنید، GitHub بدون توکن پاسخ 404 می‌دهد: یک توکن Fine-grained فقط‌خواندنی (Contents: Read-only) برای همان مخزن بسازید و در بخش به‌روزرسانی ذخیره کنید.`, 502);
   }
   if (status === 401) return new UpdateError('github_unauthorized', 'توکن GitHub نامعتبر یا منقضی شده است (401). یک توکن جدید بسازید و دوباره ذخیره کنید.', 502);
   if (status === 403 || status === 429) {
@@ -63,9 +63,13 @@ export function githubError(status: number, hasToken: boolean, repo: string, res
     if (status === 429 || remaining === '0') {
       const reset = Number(res?.headers.get('x-ratelimit-reset'));
       const when = reset ? new Date(reset * 1000).toISOString().slice(11, 16) + ' UTC' : 'کمی بعد';
-      return new UpdateError('github_rate_limited', `سقف درخواست GitHub پر شده است؛ ${when} دوباره تلاش کنید${hasToken ? '' : ' (با توکن سقف بیشتری دارید)'}.`, 502);
+      return new UpdateError('github_rate_limited', `سقف درخواست GitHub پر شده است؛ ${when} دوباره تلاش کنید${hasToken ? '' : ' (بدون توکن GitHub فقط ۶۰ درخواست در ساعت برای هر IP اجازه می‌دهد؛ با ذخیرهٔ یک توکن اختیاری این سقف بیشتر می‌شود)'}.`, 502);
     }
-    return new UpdateError('github_forbidden', 'GitHub اجازهٔ دسترسی نداد (403). دسترسی‌های توکن (Contents: Read-only روی همین مخزن) را بررسی کنید.', 502);
+    return new UpdateError(
+      'github_forbidden',
+      hasToken ? 'GitHub اجازهٔ دسترسی نداد (403). دسترسی‌های توکن (Contents: Read-only روی همین مخزن) را بررسی کنید یا توکن را حذف کنید (مخزن اصلی بدون توکن کار می‌کند).' : 'GitHub اجازهٔ دسترسی نداد (403). کمی بعد دوباره تلاش کنید یا فایل ZIP را دستی بارگذاری کنید.',
+      502
+    );
   }
   return new UpdateError('github_error', `پاسخ نامعتبر از GitHub (HTTP ${status}).`, 502);
 }
