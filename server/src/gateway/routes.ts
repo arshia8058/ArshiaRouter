@@ -85,7 +85,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
     });
 
     scope.get('/v1/models/*', async (req, reply) => {
-      const id = decodeURIComponent((req.params as any)['*'] ?? '');
+      const id = String((req.params as any)['*'] ?? ''); // already URL-decoded by the router
       const auth = authenticate(req, id);
       if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
       const m = modelList(auth.key).find((x) => x.id === id);

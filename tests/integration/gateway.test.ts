@@ -67,6 +67,23 @@ describe('gateway: basic OpenAI-compatible API', () => {
     expect(one.status).toBe(200);
   });
 
+  it('retrieves a model whose id contains "%" (path is decoded once, not twice)', async () => {
+    const pid = (await t.admin('GET', '/api/admin/providers')).json[0].id;
+    const m = await addModel(t, pid, 'tier-100%');
+    try {
+      const auth = { authorization: `Bearer ${key}` };
+      const one = await fetch(`${t.baseUrl}/v1/models/${encodeURIComponent('prov-a/tier-100%')}`, { headers: auth });
+      expect(one.status).toBe(200);
+      expect((await one.json()).id).toBe('prov-a/tier-100%');
+      const bare = await fetch(`${t.baseUrl}/v1/models/tier-100%25`, { headers: auth });
+      expect(bare.status).toBe(200);
+      const missing = await fetch(`${t.baseUrl}/v1/models/nope%25zz`, { headers: auth });
+      expect(missing.status).toBe(404);
+    } finally {
+      await t.admin('DELETE', `/api/admin/models/${m.id}`);
+    }
+  });
+
   it('health endpoint is public and reports provider health', async () => {
     const r = await fetch(`${t.baseUrl}/v1/health`);
     expect(r.status).toBe(200);
