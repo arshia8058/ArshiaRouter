@@ -18,7 +18,7 @@
 | حوزه | آنچه در Amyrax دیده شد | آنچه در ArshiaRouter برداشته شد |
 |---|---|---|
 | ساختار پروژه | یک سرور Node.js (Express) با ماژول‌های جدا در `scripts/*.cjs` و فرانت‌اند استاتیک در `assets/` | جداسازی کامل `server/` (بک‌اند)، `web/` (پنل) و `server/src/router` (موتور مسیریابی) با TypeScript |
-| اجرا | `npm install` و `node index.js`، خواندن `PORT`/`SERVER_PORT`، بدون نیاز به Docker | `npm install && npm run build && npm start`، خواندن `PORT`، بدون Docker |
+| اجرا | `npm install` و `node index.js`، خواندن `PORT`/`SERVER_PORT`، بدون نیاز به Docker | ZIP آمادهٔ اجرا مثل Amyrax: `index.js` باندل‌شده + `public/`؛ فقط `node index.js`، خواندن `PORT` (عدد یا سوکت)، بدون Docker |
 | داده | پوشهٔ دادهٔ ماندگار قابل‌تنظیم با متغیر محیطی (`AMYRAX_DATA_DIR`) | پوشهٔ `data/` قابل‌تنظیم با `DATA_DIR` (SQLite + فایل کلید رمزنگاری) |
 | راه‌اندازی اولیه | ساخت رمز در اولین ورود، `SETUP_KEY` برای امن‌کردن اولین راه‌اندازی، `PANEL_PASSWORD` از محیط | ساخت حساب مدیر در اولین اجرا با «توکن راه‌اندازی» یک‌بارمصرف که در کنسول چاپ می‌شود؛ یا `ADMIN_USERNAME/ADMIN_PASSWORD` از محیط |
 | احراز هویت | Session کوکی، hash رمز با scrypt، شمارش تلاش ناموفق، middlewareهای `sessionOnly` و `sameOrigin` برای درخواست‌های تغییردهنده | Session کوکی httpOnly/sameSite=strict، scrypt، قفل brute-force، بررسی Origin و هدر اختصاصی برای درخواست‌های تغییردهنده |
@@ -59,7 +59,7 @@
 | زبان | JS | JS | TS | TS |
 | بک‌اند | Express | Next.js | Next.js | Fastify (سبک، سریع) |
 | فرانت | Vanilla JS | React/Next | React/Next | React + Vite + Tailwind (بیلد استاتیک) |
-| داده | فایل JSON | SQLite | SQLite | SQLite (better-sqlite3, WAL) |
+| داده | فایل JSON | SQLite | SQLite | SQLite (node:sqlite با WAL، یا sql.js/WASM روی Node 20) |
 | تعداد Provider | — | ۴۰+ (OAuth و API) | ۳۰۰+ | OpenAI-compatible + Anthropic + پریست‌ها؛ Adapter قابل‌افزودن |
 | Fallback | — | combo + account | combo + provider + breaker | alias chain + model fallback + key fallback + breaker |
 | مصرف منابع | کم | متوسط/زیاد (Next) | زیاد | کم (بدون SSR، بدون Next) |
@@ -209,7 +209,7 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
 - CSRF: درخواست‌های تغییردهندهٔ `/api` باید هدر `x-arshia-csrf: 1` داشته باشند و Origin (در صورت وجود) با Host یکسان باشد.
 - Brute force: قفل تصاعدی بر اساس IP و نام کاربری.
 - Rate limit: محدودیت عمومی API مدیریت به ازای IP؛ RPM و سقف روزانه/توکن به ازای API Key.
-- اعتبارسنجی ورودی با zod؛ همهٔ کوئری‌ها پارامتری (better-sqlite3 prepared statements).
+- اعتبارسنجی ورودی با zod؛ همهٔ کوئری‌ها پارامتری (prepared statements در هر دو درایور).
 - SSRF: فقط http/https؛ بررسی IP مقصد در زمان اتصال (lookup سفارشی undici، مقاوم در برابر DNS rebinding)؛ دسترسی به آدرس‌های خصوصی/loopback فقط با تنظیم صریح «اجازهٔ آدرس محلی».
 - رمزنگاری: AES-256-GCM با کلید اصلی از `ARSHIA_SECRET_KEY` یا فایل `data/secret.key` (ساخته‌شده با مجوز 600).
 - CORS: پیش‌فرض بسته؛ فقط originهای مجاز در تنظیمات برای `/v1`.
@@ -235,3 +235,20 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
 | OmniRoute | MIT © 2026 Cheaper Inference | الهام از طبقه‌بندی خطا، breaker به ازای کلید، route preview. کدی کپی نشده. |
 
 قدردانی از این پروژه‌ها در `README.md` آمده است.
+
+
+---
+
+## ۳. بسته‌بندی و انتشار (Release ZIP)
+
+هدف: نصب مثل Amyrax Panel — یک ZIP که روی هاست Node.js (cPanel/DirectAdmin «Setup Node.js App» با Passenger، یا VPS) Extract می‌شود و با `node index.js` بالا می‌آید.
+
+- `npm run package` (`scripts/package.mjs`): پنل را با Vite می‌سازد (`base: './'` تا زیر هر مسیری کار کند)، کل سرور را با esbuild در یک `index.js` (CommonJS، target node20، همهٔ وابستگی‌ها inline) باندل می‌کند، `public/`، `sql-wasm.wasm`، `package.json` بدون dependency، `.env.example`، `README-INSTALL.md` و مجوزها را کنار آن می‌گذارد و `release/ArshiaRouter-v<version>.zip` را می‌سازد. `data/` هرگز در ZIP نیست، پس به‌روزرسانی = Extract روی نسخهٔ قبلی.
+- خروجی CommonJS است چون loader پیش‌فرض Passenger فایل startup را با `require()` بار می‌کند.
+- `server/src/runtime.ts`: در باندل، پوشهٔ برنامه = پوشهٔ `index.js` (نه cwd)؛ `data/` و `public/` نسبت به آن پیدا می‌شوند. `.env` کنار `index.js` اختیاری خوانده می‌شود (متغیرهای محیطی اولویت دارند).
+- **دیتابیس بدون ماژول Native** (`server/src/db/driver.ts`): زیرمجموعهٔ API مورد استفاده از better-sqlite3 (`prepare/run/get/all`، `exec`، `pragma`، `transaction` تو در تو با savepoint) روی دو درایور:
+  - `node:sqlite` (Node 22.13+): فایل روی دیسک، WAL؛ هنگام بستن checkpoint و برگشت به journal معمولی تا فایل برای sql.js هم قابل‌خواندن باشد.
+  - `sql.js` (WASM، Node 20): دیتابیس در حافظه؛ بعد از هر نوشتن با debounce (۳۰۰ms، حداکثر ۲s) کل فایل به‌صورت اتمیک ذخیره می‌شود (فایل موقت + fsync + rename + fsync پوشه)، و هنگام SIGTERM/SIGINT/exit و uncaughtException هم flush می‌شود. فایل قفل (`arshiarouter.db.lock` با PID) از اجرای هم‌زمان دو پروسه جلوگیری می‌کند.
+  - انتخاب: `DB_DRIVER=auto|node|sqljs`. همهٔ تست‌ها روی هر دو درایور اجرا می‌شوند (`npm run test:all`).
+- **سازگاری هاست**: `PORT` غیرعددی = مسیر سوکت؛ `BASE_PATH` با `rewriteUrl` در Fastify حذف می‌شود (درخواست‌های بدون پیشوند هم پذیرفته می‌شوند، برای هاست‌هایی که خودشان پیشوند را حذف می‌کنند)، `index.html` با `<meta name="arshia-base">` سرو می‌شود و کلاینت پنل همهٔ فراخوانی‌های API را با آن پیشوند می‌زند؛ مسیر کوکی نشست = `BASE_PATH/`. `TRUST_PROXY` پیش‌فرض `loopback` است.
+- **CI** (`.github/workflows/release.yml`): با push تگ `v*` → تست روی Node 20 و 22 (و sql.js اجباری روی 22) → ساخت ZIP → تست دود ZIP واقعی (`scripts/smoke-release.mjs`) روی Node 20/sql.js، 22/node:sqlite و 22/sql.js → ضمیمه به GitHub Release.

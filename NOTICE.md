@@ -11,4 +11,4 @@ No source code was copied from them; only architectural ideas and UX patterns we
 
 Bundled third-party packages (installed via npm) keep their own licenses, e.g. the Vazirmatn font
 (`@fontsource/vazirmatn`, SIL Open Font License 1.1), Fastify (MIT), React (MIT), Tailwind CSS (MIT),
-better-sqlite3 (MIT), undici (MIT), zod (MIT).
+sql.js (MIT, SQLite is public domain), undici (MIT), zod (MIT). The release `index.js` bundles these packages; their license notices are kept at the end of the file.

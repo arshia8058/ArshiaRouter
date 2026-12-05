@@ -78,36 +78,79 @@
 
 ## پیش‌نیازها
 
-- **Node.js 20 یا جدیدتر** (`node -v`)
-- npm
-- حدود ۲۰۰ مگابایت فضای دیسک برای وابستگی‌ها؛ در حالت عادی حدود ۵۰ تا ۱۰۰ مگابایت RAM
-- Docker لازم نیست
+- **Node.js 20 یا جدیدتر** (`node -v`) — نسخهٔ **22.13 به بعد** پیشنهاد می‌شود
+- حدود ۵ مگابایت فضای دیسک برای برنامه (بدون `node_modules`)؛ در حالت عادی حدود ۵۰ تا ۱۰۰ مگابایت RAM
+- **نه `npm install`، نه build، نه Docker** — نسخهٔ Release یک ZIP آمادهٔ اجراست
+- هیچ وابستگی Native ندارد؛ روی هاست‌های اشتراکی (cPanel / DirectAdmin / Plesk با Passenger) هم اجرا می‌شود
 
-> `better-sqlite3` برای اغلب سیستم‌ها (Linux/macOS/Windows، x64 و arm64) نسخهٔ از پیش ساخته‌شده دارد. اگر نصب آن خطا داد، ابزار build لازم است: در Debian/Ubuntu `sudo apt install build-essential python3`.
+| نسخهٔ Node.js | درایور دیتابیس |
+|---|---|
+| 22.13+ ، 23.4+ ، 24+ | `node:sqlite` (SQLite داخلی خود Node، روی دیسک با WAL) |
+| 20.x ، 21.x و 22.0 تا 22.12 | `sql.js` (SQLite کامپایل‌شده به WebAssembly؛ فایل `sql-wasm.wasm` داخل ZIP است) |
+
+هر دو درایور **همان فایل دیتابیس** (`data/arshiarouter.db`) را می‌خوانند و می‌نویسند؛ پس با ارتقای نسخهٔ Node داده‌ها سر جایشان می‌مانند. انتخاب دستی با `DB_DRIVER=node` یا `DB_DRIVER=sqljs`.
 
 ---
 
 ## نصب
 
-```bash
-git clone https://github.com/arshia8058/ArshiaRouter.git
-cd ArshiaRouter
-npm install
-npm run build
-npm start
+آخرین نسخه را از صفحهٔ [Releases](https://github.com/arshia8058/ArshiaRouter/releases) دانلود کنید: فایل `ArshiaRouter-vX.Y.Z.zip`.
+داخل ZIP:
+
+```
+index.js          کل سرور در یک فایل (همهٔ وابستگی‌ها داخلش است)
+sql-wasm.wasm     SQLite برای Node 20
+public/           پنل مدیریت (از قبل build شده)
+package.json      main = index.js ، بدون dependency
+.env.example      نمونهٔ تنظیمات
+README-INSTALL.md راهنمای کوتاه نصب
 ```
 
-پورت پیش‌فرض `3000` است. برای تغییر:
+### هاست اشتراکی (cPanel / DirectAdmin — «Setup Node.js App»)
+
+1. وارد پنل هاست شوید و بخش **Setup Node.js App** (در DirectAdmin: «Node.js Selector» / در Plesk: «Node.js») را باز کنید و **Create Application** را بزنید.
+2. تنظیمات برنامه:
+   - **Node.js version**: 20 یا بالاتر (22 اگر موجود است)
+   - **Application mode**: Production
+   - **Application root**: یک پوشه، مثلاً `arshiarouter` (بیرون از `public_html` بهتر است)
+   - **Application URL**: دامنه/ساب‌دامین، یا یک زیرمسیر مثل `example.com/router`
+   - **Application startup file**: `index.js`
+3. **Create** را بزنید تا پوشه ساخته شود.
+4. با **File Manager** فایل ZIP را داخل همان Application root آپلود کنید و **Extract** کنید. فایل `index.js` باید مستقیم داخل پوشه باشد (نه داخل زیرپوشه).
+5. در بخش **Environment variables** برنامه (اختیاری):
+   - اگر Application URL یک زیرمسیر است (مثلاً `/router`): `BASE_PATH=/router`
+   - برای ساخت مدیر بدون توکن: `ADMIN_USERNAME` و `ADMIN_PASSWORD`
+   - `PORT` را تنظیم نکنید؛ هاست خودش آن را می‌دهد (حتی اگر مسیر سوکت باشد پشتیبانی می‌شود).
+6. **Run NPM Install لازم نیست** (اگر بزنید هم چون وابستگی ندارد بی‌اثر است). دکمهٔ **Start** یا **Restart** را بزنید.
+7. آدرس برنامه را باز کنید. توکن راه‌اندازی اولیه در فایل `data/setup-token.txt` (داخل Application root) ذخیره شده؛ آن را با File Manager باز کنید و در پنل وارد کنید.
+
+> اگر برنامه بالا نیامد، فایل لاگ برنامه (معمولاً `stderr.log` در Application root یا لاگ Passenger) را ببینید؛ پیام‌های خطای راه‌اندازی (مثلاً پوشهٔ دادهٔ غیرقابل نوشتن) به فارسی هستند.
+>
+> فقط **یک نمونه** از برنامه اجرا شود. در حالت `sql.js` (Node 20) اگر هاست چند پروسه هم‌زمان بالا بیاورد، پروسهٔ دوم با پیام «پایگاه داده در حال استفاده…» متوقف می‌شود؛ در این حالت تعداد پروسه‌های Passenger را ۱ بگذارید (مثلاً `PassengerMaxPoolSize 1` در صورت دسترسی) یا Node 22.13+ را انتخاب کنید.
+
+### سرور مجازی (VPS)
 
 ```bash
-PORT=8080 npm start
+mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
+# فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
+unzip ArshiaRouter-v1.0.0.zip
+node index.js                 # پورت پیش‌فرض 3000
+PORT=8080 node index.js       # پورت دلخواه
 ```
 
 پنل: `http://SERVER_IP:PORT/` — API: `http://SERVER_IP:PORT/v1`
+(با `BASE_PATH=/router`: پنل `http://SERVER_IP:PORT/router/` و API `http://SERVER_IP:PORT/router/v1`)
 
-### اجرای دائمی روی VPS
+می‌توانید `.env.example` را به `.env` تغییر نام دهید و مقادیر را آنجا بنویسید؛ متغیرهای محیطی سرویس همیشه بر `.env` اولویت دارند.
 
-نمونهٔ سرویس systemd (`/etc/systemd/system/arshiarouter.service`):
+**pm2:**
+
+```bash
+pm2 start /opt/arshiarouter/index.js --name arshiarouter
+pm2 save && pm2 startup
+```
+
+**systemd** (`/etc/systemd/system/arshiarouter.service`):
 
 ```ini
 [Unit]
@@ -115,10 +158,9 @@ Description=ArshiaRouter
 After=network.target
 
 [Service]
-WorkingDirectory=/opt/ArshiaRouter
-ExecStart=/usr/bin/node dist/server/index.js
+WorkingDirectory=/opt/arshiarouter
+ExecStart=/usr/bin/node /opt/arshiarouter/index.js
 Environment=PORT=3000
-Environment=DATA_DIR=/opt/ArshiaRouter/data
 Restart=always
 User=arshia
 
@@ -130,23 +172,40 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload && sudo systemctl enable --now arshiarouter
 ```
 
-یا با pm2: `pm2 start dist/server/index.js --name arshiarouter`.
+برای HTTPS، ArshiaRouter را پشت Nginx/Caddy قرار دهید. مقدار پیش‌فرض `TRUST_PROXY=loopback` برای proxy روی همان سرور کافی است. در Nginx برای Streaming، `proxy_buffering off;` را فعال کنید (Router هدر `X-Accel-Buffering: no` را هم می‌فرستد).
 
-برای HTTPS، ArshiaRouter را پشت Nginx/Caddy قرار دهید و `TRUST_PROXY=true` را تنظیم کنید. در Nginx برای Streaming، `proxy_buffering off;` را فعال کنید (Router هدر `X-Accel-Buffering: no` را هم می‌فرستد).
+### به‌روزرسانی
+
+1. از پوشهٔ `data/` نسخهٔ پشتیبان بگیرید (یا از پنل → تنظیمات → Backup).
+2. ZIP نسخهٔ جدید را روی همان پوشه **Extract و Overwrite** کنید.
+3. برنامه را Restart کنید.
+
+پوشهٔ `data/` (دیتابیس، کلید رمزنگاری) **هرگز داخل ZIP نیست**، پس با Extract کردن نسخهٔ جدید دست نمی‌خورد. Migrationهای دیتابیس خودکار اجرا می‌شوند.
+
+### اجرا از سورس (توسعه‌دهندگان)
+
+```bash
+git clone https://github.com/arshia8058/ArshiaRouter.git
+cd ArshiaRouter
+npm install
+npm run build && npm start      # یا: npm run package  ← ساخت ZIP در release/
+```
 
 ### متغیرهای محیطی
 
 | متغیر | پیش‌فرض | توضیح |
 |---|---|---|
-| `PORT` (یا `SERVER_PORT`) | `3000` | پورت HTTP |
+| `PORT` (یا `SERVER_PORT`) | `3000` | پورت HTTP؛ اگر عدد نباشد (مسیر Unix socket / named pipe که Passenger یا iisnode می‌دهند) روی همان سوکت گوش می‌دهد |
 | `HOST` | `0.0.0.0` | آدرس گوش دادن |
-| `DATA_DIR` | `./data` | پوشهٔ ماندگار (دیتابیس SQLite، کلید رمزنگاری، توکن راه‌اندازی) |
+| `BASE_PATH` | — | زیرمسیری که برنامه زیر آن نصب شده (مثلاً `/router`). پنل، API مدیریت و `/v1` همه زیر همین مسیر کار می‌کنند |
+| `DATA_DIR` | `./data` کنار `index.js` | پوشهٔ ماندگار (دیتابیس، کلید رمزنگاری، توکن راه‌اندازی). اگر نباشد ساخته می‌شود و قابل‌نوشتن بودنش بررسی می‌شود |
+| `DB_DRIVER` | `auto` | `auto` / `node` (node:sqlite) / `sqljs` (WebAssembly) |
+| `TRUST_PROXY` | `loopback` | چه کسی می‌تواند `X-Forwarded-*` بفرستد: `loopback` (فقط proxy روی همین سرور — امن)، `false`، `true` (همه؛ فقط اگر برنامه مستقیم در دسترس نیست)، `hops:1` یا فهرست IP/CIDR مثل `127.0.0.1,10.0.0.0/8` |
 | `ARSHIA_SECRET_KEY` | — | کلید اصلی رمزنگاری (حداقل ۳۲ نویسه). اگر تعیین نشود، فایل `data/secret.key` ساخته می‌شود |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | — | ساخت خودکار حساب مدیر در اولین اجرا (بدون نیاز به توکن) |
-| `TRUST_PROXY` | `false` | اعتماد به هدرهای `X-Forwarded-*` (فقط پشت reverse proxy خودتان) |
-| `WEB_DIR` | `./dist/web` | مسیر فایل‌های بیلدشدهٔ پنل |
+| `WEB_DIR` | `./public` (Release) / `./dist/web` (سورس) | مسیر فایل‌های پنل |
 
-یک نمونه در [`.env.example`](.env.example) هست. برنامه فایل `.env` را خودکار نمی‌خواند؛ متغیرها را در محیط سرویس تنظیم کنید.
+نمونهٔ کامل در [`.env.example`](.env.example).
 
 ---
 
@@ -341,8 +400,11 @@ console.log(r.choices[0].message.content);
 
 | مشکل | راه‌حل |
 |---|---|
-| `npm install` در `better-sqlite3` خطا می‌دهد | Node 20+ نصب کنید؛ در صورت نیاز `build-essential` و `python3` را نصب کنید |
-| صفحه «Panel is not built» نشان می‌دهد | `npm run build` را اجرا کنید |
+| «پوشهٔ داده قابل نوشتن نیست» | به کاربر اجراکنندهٔ برنامه اجازهٔ نوشتن در پوشهٔ برنامه بدهید یا با `DATA_DIR` مسیر دیگری انتخاب کنید |
+| «پایگاه داده در حال استفاده توسط پروسهٔ دیگری است» | فقط یک نمونه اجرا کنید؛ اگر پروسهٔ دیگری نیست فایل `data/arshiarouter.db.lock` را حذف کنید |
+| «فایل …-wal وجود دارد» روی Node 20 | دیتابیس آخرین بار با Node 22 باز بوده و درست بسته نشده؛ یک بار با Node 22.13+ اجرا و متوقف کنید |
+| پنل زیر زیرمسیر سفید است یا API خطای 404 می‌دهد | `BASE_PATH` را دقیقاً برابر زیرمسیر Application URL بگذارید و Restart کنید |
+| صفحه «Panel is not built» نشان می‌دهد | پوشهٔ `public/` از ZIP کامل Extract نشده؛ دوباره Extract کنید (در اجرای سورس: `npm run build`) |
 | توکن راه‌اندازی را ندارم | خروجی کنسول یا فایل `data/setup-token.txt`؛ یا با `ADMIN_USERNAME`/`ADMIN_PASSWORD` اجرا کنید |
 | رمز مدیر را فراموش کرده‌ام | سرویس را متوقف کنید، با `sqlite3 data/arshiarouter.db "DELETE FROM admins; DELETE FROM sessions;"` حساب را حذف و دوباره راه‌اندازی کنید (سایر داده‌ها حفظ می‌شوند) |
 | «دسترسی به آدرس‌های داخلی/خصوصی غیرفعال است» | برای Providerهای محلی، در تنظیمات «اجازهٔ آدرس‌های محلی» را روشن کنید |
@@ -359,16 +421,22 @@ console.log(r.choices[0].message.content);
 
 ```bash
 npm run typecheck   # بررسی نوع سرور و پنل
-npm test            # تست‌های واحد و یکپارچه (vitest)
+npm test            # تست‌های واحد و یکپارچه (vitest) با درایور پیش‌فرض
+npm run test:all    # همهٔ تست‌ها یک بار با sql.js و یک بار با node:sqlite
 npm run dev:web     # اجرای پنل در حالت توسعه (proxy به سرور روی پورت 3000)
+npm run package     # ساخت release/ArshiaRouter-v<version>.zip
+node scripts/smoke-release.mjs   # تست ZIP واقعی: Extract در پوشهٔ خالی، اجرا بدون node_modules، setup، چت، Restart
 ```
+
+**انتشار نسخه:** نسخه را در `package.json` بالا ببرید، commit کنید و تگ `vX.Y.Z` را push کنید. GitHub Actions (`.github/workflows/release.yml`) تست‌ها را روی Node 20 و 22 اجرا می‌کند، ZIP را می‌سازد، آن را روی Node 20 (sql.js) و 22 (node:sqlite و sql.js) تست می‌کند و به Release همان تگ ضمیمه می‌کند.
 
 تست‌ها یک سرور upstream شبیه‌سازی‌شدهٔ سازگار با OpenAI/Anthropic راه می‌اندازند و Streaming، Failover، Retry، Circuit Breaker، Timeout، کلیدهای API و محدودیت‌ها، هم‌زمانی، ماندگاری پس از Restart، Backup/Restore، امنیت (CSRF، Brute Force، SSRF، SQL Injection) و Adapter Anthropic را بررسی می‌کنند.
 
 ساختار پروژه:
 
 ```
-server/src/   بک‌اند (Fastify)، موتور مسیریابی، Adapterها، دیتابیس
+server/src/   بک‌اند (Fastify)، موتور مسیریابی، Adapterها، دیتابیس (db/driver.ts: node:sqlite / sql.js)
+scripts/      ساخت ZIP انتشار و تست دود آن
 web/src/      پنل React + Tailwind
 tests/        تست‌های unit و integration
 docs/         مستندات معماری

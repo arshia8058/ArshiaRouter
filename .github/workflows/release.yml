@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Tests with the default driver (Node 20 → sql.js, Node 22 → node:sqlite)
+        run: npm test
+      - name: Tests forced onto the sql.js (WASM) driver
+        if: matrix.node == 22
+        run: npm run test:sqljs
+
+  package:
+    name: Build release ZIP
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then echo "Tag ${GITHUB_REF_NAME} does not match package.json version $PKG"; exit 1; fi
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: release/*.zip
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke-test ZIP (Node ${{ matrix.node }}, ${{ matrix.driver }})
+    needs: package
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - node: 20
+            driver: sqljs
+          - node: 22
+            driver: node
+          - node: 22
+            driver: sqljs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+          path: release
+      - name: Run release ZIP without node_modules
+        env:
+          DB_DRIVER: ${{ matrix.driver }}
+        run: node scripts/smoke-release.mjs --zip "$(ls release/*.zip)" --expect-driver ${{ matrix.driver }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: smoke
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+          path: release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.zip
+          name: ArshiaRouter ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            نسخهٔ آمادهٔ نصب ArshiaRouter — یک فایل ZIP، بدون `npm install`، بدون build و بدون Docker.
+
+            1. فایل `ArshiaRouter-${{ github.ref_name }}.zip` را دانلود و در پوشهٔ برنامه Extract کنید.
+            2. Startup file را `index.js` بگذارید (یا روی VPS: `node index.js`).
+            3. Node.js نسخهٔ ۲۰ یا جدیدتر لازم است (۲۲.۱۳+ پیشنهاد می‌شود).
+
+            راهنمای کامل در README-INSTALL.md داخل ZIP و README مخزن.
