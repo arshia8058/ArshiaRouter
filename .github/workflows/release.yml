@@ -47,6 +47,8 @@ jobs:
           PKG="v$(node -p "require('./package.json').version")"
           if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then echo "Tag ${GITHUB_REF_NAME} does not match package.json version $PKG"; exit 1; fi
       - run: npm run package
+      - name: End-to-end in-panel update test (supervisor, auto-rollback, unsupervised exit, CLI rollback)
+        run: node scripts/e2e-update.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: release-zip

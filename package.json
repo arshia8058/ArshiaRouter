@@ -20,7 +20,8 @@
     "package": "node scripts/package.mjs",
     "test:node": "DB_DRIVER=node vitest run",
     "test:sqljs": "DB_DRIVER=sqljs vitest run",
-    "test:all": "npm run test:sqljs && npm run test:node"
+    "test:all": "npm run test:sqljs && npm run test:node",
+    "test:e2e-update": "node scripts/e2e-update.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
