@@ -23,9 +23,14 @@ export function redact(text: string): string {
  * Batched writer for request logs and system events. Writes are grouped into a single
  * transaction every second (or when the queue grows) to keep CPU and disk I/O low.
  */
+/** Upper bound for rows kept in memory per queue while the database keeps failing. */
+const MAX_QUEUED_ROWS = 5000;
+
 export class LogService {
   private requests: RequestLogEntry[] = [];
   private events: EventEntry[] = [];
+  /** Rows that already failed one flush; they are dropped (and counted as lost) if the retry fails too. */
+  private retried = new WeakSet<object>();
   private timer: NodeJS.Timeout | null = null;
   private listeners: Array<(e: RequestLogEntry) => void> = [];
   private insertReq;
@@ -106,6 +111,22 @@ export class LogService {
       })();
     } catch (err) {
       if (!this.quiet) console.error('[logging] flush failed', err);
+      // put the batch back at the front (one retry per row), keep the queues bounded (drop oldest)
+      let lost = 0;
+      const keepReqs = reqs.filter((r) => !this.retried.has(r));
+      const keepEvts = evts.filter((e) => !this.retried.has(e));
+      lost += reqs.length - keepReqs.length + evts.length - keepEvts.length;
+      for (const r of keepReqs) this.retried.add(r);
+      for (const e of keepEvts) this.retried.add(e);
+      this.requests = keepReqs.concat(this.requests);
+      this.events = keepEvts.concat(this.events);
+      if (this.requests.length > MAX_QUEUED_ROWS) lost += this.requests.splice(0, this.requests.length - MAX_QUEUED_ROWS).length;
+      if (this.events.length >= MAX_QUEUED_ROWS) lost += this.events.splice(0, this.events.length - MAX_QUEUED_ROWS + 1).length;
+      const requeued = keepReqs.length + keepEvts.length;
+      const message = `Log flush failed; ${requeued} rows requeued, ${lost} rows lost`;
+      // pushed directly (not via event()) so a failing flush never re-enters flush()
+      this.events.push({ ts: Date.now(), level: 'error', category: 'logging', message, meta: JSON.stringify({ lostRows: lost, requeuedRows: requeued }) });
+      if (!this.quiet) console.error(`[${new Date().toISOString()}] ERROR [logging] ${message}`);
     }
   }
 
