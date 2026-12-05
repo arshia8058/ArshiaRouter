@@ -5,7 +5,7 @@ import fastifyStatic from '@fastify/static';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppContext } from './context.js';
-import { registerGateway } from './gateway/routes.js';
+import { registerGateway, isGatewayUrl } from './gateway/routes.js';
 import { registerAuthRoutes } from './admin/auth.js';
 import { registerAdminRoutes } from './admin/routes.js';
 import { registerUpdateRoutes } from './admin/update.js';
@@ -75,7 +75,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     raw.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
 
     const url = req.url;
-    if (url.startsWith('/v1/') || url === '/v1') {
+    if (isGatewayUrl(url)) {
       const origin = req.headers.origin;
       const allowed = ctx.settings.general.corsOrigins;
       if (origin && (allowed.includes('*') || allowed.includes(origin))) {
@@ -109,7 +109,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((err: any, req, reply) => {
-    const isGateway = req.url.startsWith('/v1');
+    const isGateway = isGatewayUrl(req.url);
     let status = err instanceof HttpError ? err.status : typeof err.statusCode === 'number' ? err.statusCode : 500;
     if (status < 400) status = 500;
     let message = err instanceof HttpError ? err.message : status >= 500 ? 'خطای داخلی سرور' : err.message;
@@ -166,7 +166,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     });
   }
   app.setNotFoundHandler((req, reply) => {
-    if (req.url.startsWith('/v1')) return reply.code(404).send(openAIError(404, `Unknown endpoint: ${req.method} ${req.url.split('?')[0]}`, 'unknown_endpoint'));
+    if (isGatewayUrl(req.url)) return reply.code(404).send(openAIError(404, `Unknown endpoint: ${req.method} ${req.url.split('?')[0]}`, 'unknown_endpoint'));
     if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'مسیر یافت نشد', code: 'not_found' });
     const pathOnly = req.url.split('?')[0];
     if (req.method === 'GET' && hasWeb && !pathOnly.startsWith('/assets/') && !/\.[a-z0-9]{1,8}$/i.test(pathOnly)) {

@@ -9,15 +9,30 @@ import type { ExecMeta, ExecResult } from '../router/engine.js';
 import type { ApiKey } from '../types.js';
 
 const ROUTES: Array<{ path: string; endpoint: Endpoint }> = [
-  { path: '/v1/chat/completions', endpoint: 'chat' },
-  { path: '/v1/completions', endpoint: 'completions' },
-  { path: '/v1/embeddings', endpoint: 'embeddings' },
-  { path: '/v1/responses', endpoint: 'responses' },
-  { path: '/v1/images/generations', endpoint: 'images' },
-  { path: '/v1/audio/speech', endpoint: 'speech' },
-  { path: '/v1/audio/transcriptions', endpoint: 'transcriptions' },
-  { path: '/v1/audio/translations', endpoint: 'translations' }
+  { path: '/chat/completions', endpoint: 'chat' },
+  { path: '/completions', endpoint: 'completions' },
+  { path: '/embeddings', endpoint: 'embeddings' },
+  { path: '/responses', endpoint: 'responses' },
+  { path: '/images/generations', endpoint: 'images' },
+  { path: '/audio/speech', endpoint: 'speech' },
+  { path: '/audio/transcriptions', endpoint: 'transcriptions' },
+  { path: '/audio/translations', endpoint: 'translations' }
 ];
+
+/**
+ * Every OpenAI endpoint is served both under /v1 and at the root. Clients differ in whether the
+ * configured base URL includes /v1 (Hermes Agent probes `{base}/models` first and then appends
+ * `/chat/completions` to the saved base verbatim), and before v1.4 the root paths fell through
+ * to the panel's SPA fallback: GET /models answered 200 text/html, POST /chat/completions a
+ * plain-text 404 — so such clients "could not see any model".
+ */
+export const GATEWAY_PREFIXES = ['/v1', ''] as const;
+const ROOT_API = /^\/(models|chat\/completions|completions|embeddings|responses|images\/generations|audio\/(speech|transcriptions|translations))(\/|\?|$)/;
+
+/** True for URLs handled by the OpenAI-compatible gateway (CORS, OpenAI-shaped errors). */
+export function isGatewayUrl(url: string): boolean {
+  return url === '/v1' || url.startsWith('/v1/') || url.startsWith('/v1?') || ROOT_API.test(url);
+}
 
 function bearer(req: FastifyRequest): string | null {
   const h = req.headers.authorization;
@@ -78,20 +93,22 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       return data;
     };
 
-    scope.get('/v1/models', async (req, reply) => {
-      const auth = authenticate(req, null);
-      if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
-      return { object: 'list', data: modelList(auth.key) };
-    });
+    for (const prefix of GATEWAY_PREFIXES) {
+      scope.get(`${prefix}/models`, async (req, reply) => {
+        const auth = authenticate(req, null);
+        if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
+        return { object: 'list', data: modelList(auth.key) };
+      });
 
-    scope.get('/v1/models/*', async (req, reply) => {
-      const id = String((req.params as any)['*'] ?? ''); // already URL-decoded by the router
-      const auth = authenticate(req, id);
-      if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
-      const m = modelList(auth.key).find((x) => x.id === id);
-      if (!m) return sendError(reply, 404, `The model '${id}' does not exist`, 'model_not_found');
-      return m;
-    });
+      scope.get(`${prefix}/models/*`, async (req, reply) => {
+        const id = String((req.params as any)['*'] ?? ''); // already URL-decoded by the router
+        const auth = authenticate(req, id);
+        if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
+        const m = modelList(auth.key).find((x) => x.id === id);
+        if (!m) return sendError(reply, 404, `The model '${id}' does not exist`, 'model_not_found');
+        return m;
+      });
+    }
 
     const health = async () => {
       const snap = store.snapshot();
@@ -109,8 +126,8 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
     scope.get('/health', health);
 
     // ---------- inference endpoints ----------
-    for (const r of ROUTES) {
-      scope.post(r.path, async (req, reply) => handle(r.endpoint, req, reply));
+    for (const prefix of GATEWAY_PREFIXES) {
+      for (const r of ROUTES) scope.post(`${prefix}${r.path}`, async (req, reply) => handle(r.endpoint, req, reply));
     }
 
     async function handle(endpoint: Endpoint, req: FastifyRequest, reply: FastifyReply) {
