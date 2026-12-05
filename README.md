@@ -170,8 +170,8 @@ README-INSTALL.md راهنمای کوتاه نصب
 [startup] پلتفرم / Platform: Pterodactyl (Bot-Hosting و هاست‌های مشابه)
 [startup] پورت / Port: 25087 (از متغیر SERVER_PORT / from SERVER_PORT)
   ✅ ArshiaRouter آماده است / READY
-  آدرس پنل:              http://185.244.12.34:25087/
-  آدرس API (Base URL):   http://185.244.12.34:25087/v1
+  آدرس پنل:              http://203.0.113.10:25087/
+  آدرس API (Base URL):   http://203.0.113.10:25087/v1
      توکن راه‌اندازی / Setup token: …
 ```
 
