@@ -378,24 +378,32 @@ export class UpdateService {
     return this.status();
   }
 
-  /** Starts installing an uploaded release ZIP. */
+  /** Validates an uploaded release ZIP right away (errors are returned to the request), then installs it. */
   startUploadInstall(buf: Buffer, opts: { force?: boolean } = {}) {
     if (!buf?.length) throw new UpdateError('empty', 'فایلی دریافت نشد.');
     if (buf.length > MAX_PACKAGE_BYTES) throw new UpdateError('too_large', `حجم فایل بیش از ${Math.round(MAX_PACKAGE_BYTES / 1048576)}MB است.`);
-    this.begin('install', 'upload', null, 'در حال بررسی فایل بارگذاری‌شده…');
+    const reason = this.capability();
+    if (reason) throw new UpdateError('unsupported', reason, 409);
+    if (this.busy) throw new UpdateError('busy', 'یک به‌روزرسانی در حال انجام است؛ منتظر بمانید.', 409);
+    const pkg = this.validate(buf, undefined, !!opts.force);
+    this.begin('install', 'upload', pkg.version, `در حال نصب نسخهٔ ${pkg.version} از فایل بارگذاری‌شده…`);
     this.setJob({ received: buf.length, total: buf.length });
-    this.o.logs.event('info', 'update', `Update from uploaded ZIP started (${buf.length} bytes)${opts.force ? ' [forced]' : ''}`);
-    void this.run(async () => ({ buf, expected: undefined }), !!opts.force);
+    this.o.logs.event('info', 'update', `Update to ${pkg.version} from uploaded ZIP started (${buf.length} bytes)${opts.force ? ' [forced]' : ''}`);
+    void this.run(async () => pkg, !!opts.force);
     return this.status();
   }
 
-  private async run(get: () => Promise<{ buf: Buffer; expected?: string }>, force: boolean) {
+  private validate(buf: Buffer, expected: string | undefined, force: boolean): PackageInfo {
+    return validatePackage(readZip(buf), { currentVersion: this.o.version, expectedVersion: expected, allowDowngrade: force, protectedNames: protectedNames(this.paths) });
+  }
+
+  private async run(get: () => Promise<{ buf: Buffer; expected?: string } | PackageInfo>, force: boolean) {
     let backupId: string | null = null;
     let swapped = false;
     try {
-      const { buf, expected } = await get();
+      const got = await get();
       this.setJob({ phase: 'verifying', message: 'در حال بررسی اعتبار بسته…' });
-      const pkg = validatePackage(readZip(buf), { currentVersion: this.o.version, expectedVersion: expected, allowDowngrade: force, protectedNames: protectedNames(this.paths) });
+      const pkg = 'files' in got ? got : this.validate(got.buf, got.expected, force);
       this.setJob({ version: pkg.version, phase: 'backing_up', message: 'در حال پشتیبان‌گیری از دیتابیس و فایل‌های فعلی…' });
       backupId = this.makeBackup(pkg.version, 'update', pkg);
       this.setJob({ phase: 'installing', message: 'در حال جایگزینی فایل‌ها…' });
