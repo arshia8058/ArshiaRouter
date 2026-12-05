@@ -37,6 +37,20 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   await app.register(cookie);
 
+  // JSON parser that treats an empty body as {} (convenient for action endpoints) and maps bad JSON to 400
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = typeof body === 'string' ? body : body.toString('utf8');
+    if (!text.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      const err = new SyntaxError('Invalid JSON body') as SyntaxError & { statusCode: number };
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
+
   // security headers + CORS + admin rate limiting
   app.addHook('onRequest', async (req, reply) => {
     const raw = reply.raw;
@@ -104,7 +118,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       root: webDir,
       prefix: '/',
       index: ['index.html'],
-      wildcard: false,
+      wildcard: true,
       cacheControl: false,
       setHeaders(res, filePath) {
         if (filePath.includes(`${path.sep}assets${path.sep}`)) res.setHeader('cache-control', 'public, max-age=31536000, immutable');
@@ -115,7 +129,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/v1')) return reply.code(404).send(openAIError(404, `Unknown endpoint: ${req.method} ${req.url.split('?')[0]}`, 'unknown_endpoint'));
     if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'مسیر یافت نشد', code: 'not_found' });
-    if (req.method === 'GET' && hasWeb) {
+    const pathOnly = req.url.split('?')[0];
+    if (req.method === 'GET' && hasWeb && !pathOnly.startsWith('/assets/') && !/\.[a-z0-9]{1,8}$/i.test(pathOnly)) {
       reply.header('cache-control', 'no-cache');
       return reply.type('text/html; charset=utf-8').sendFile('index.html');
     }
