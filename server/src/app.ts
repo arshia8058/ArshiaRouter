@@ -80,7 +80,14 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       if (origin && (allowed.includes('*') || allowed.includes(origin))) {
         raw.setHeader('access-control-allow-origin', allowed.includes('*') ? '*' : origin);
         raw.setHeader('vary', 'Origin');
-        raw.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key, openai-organization, openai-project');
+        const reqHeaders = req.headers['access-control-request-headers'];
+        raw.setHeader(
+          'access-control-allow-headers',
+          typeof reqHeaders === 'string' && reqHeaders.trim()
+            ? reqHeaders
+            : 'authorization, content-type, x-api-key, openai-organization, openai-project, anthropic-version, anthropic-beta, openai-beta, ' +
+                'x-stainless-lang, x-stainless-package-version, x-stainless-os, x-stainless-arch, x-stainless-runtime, x-stainless-runtime-version'
+        );
         raw.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
         raw.setHeader('access-control-expose-headers', 'x-arshiarouter-provider, x-arshiarouter-model, x-arshiarouter-attempts, retry-after');
         raw.setHeader('access-control-max-age', '600');

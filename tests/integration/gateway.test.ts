@@ -30,6 +30,32 @@ describe('gateway: basic OpenAI-compatible API', () => {
     expect(r2.json.error.type).toBe('authentication_error');
   });
 
+  it('CORS preflight allows third-party SDK headers (anthropic-version, x-stainless-*) for allowed origins only', async () => {
+    t.ctx.settings.updateGeneral({ corsOrigins: ['https://app.example'] });
+    try {
+      const pre = await fetch(`${t.baseUrl}/v1/messages`, {
+        method: 'OPTIONS',
+        headers: { origin: 'https://app.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'anthropic-version' }
+      });
+      expect(pre.status).toBe(204);
+      expect(pre.headers.get('access-control-allow-origin')).toBe('https://app.example');
+      expect(pre.headers.get('access-control-allow-headers')?.toLowerCase()).toContain('anthropic-version');
+      const noReq = await fetch(`${t.baseUrl}/v1/chat/completions`, { method: 'OPTIONS', headers: { origin: 'https://app.example', 'access-control-request-method': 'POST' } });
+      expect(noReq.status).toBe(204);
+      const list = (noReq.headers.get('access-control-allow-headers') ?? '').split(',').map((h) => h.trim());
+      for (const h of ['authorization', 'content-type', 'x-api-key', 'anthropic-version', 'anthropic-beta', 'openai-beta', 'x-stainless-lang', 'x-stainless-runtime-version']) expect(list).toContain(h);
+      const bad = await fetch(`${t.baseUrl}/v1/messages`, {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'anthropic-version' }
+      });
+      expect(bad.status).toBe(403);
+      expect(bad.headers.get('access-control-allow-origin')).toBeNull();
+      expect(bad.headers.get('access-control-allow-headers')).toBeNull();
+    } finally {
+      t.ctx.settings.updateGeneral({ corsOrigins: [] });
+    }
+  });
+
   it('lists models (prefixed + bare)', async () => {
     const r = await fetch(`${t.baseUrl}/v1/models`, { headers: { authorization: `Bearer ${key}` } });
     expect(r.status).toBe(200);
