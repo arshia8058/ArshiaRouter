@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { appDir, appVersion, isBundle } from './runtime.js';
+import { choosePort, type PortSource } from './services/publicurl.js';
 
 /** Fastify `trustProxy` value: false, true, a hop count, or a list of trusted addresses/CIDRs/keywords. */
 export type TrustProxy = boolean | number | string;
@@ -9,6 +10,10 @@ export interface AppConfig {
   port: number;
   /** Unix socket / named pipe path when the host passes a non-numeric PORT (Passenger, iisnode). */
   socketPath?: string;
+  /** Which env var the port came from (PORT, SERVER_PORT for Pterodactyl, or the default). */
+  portSource: PortSource;
+  /** PORT and SERVER_PORT both set and different (we follow PORT). */
+  portConflict?: { PORT: string; SERVER_PORT: string };
   host: string;
   /** URL prefix the app is mounted under, e.g. "/router" (normalized: leading slash, no trailing slash; "" for root). */
   basePath: string;
@@ -63,12 +68,14 @@ export function parsePort(raw: string | undefined): { port: number; socketPath?:
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const env = process.env;
   const root = appDir();
-  const { port, socketPath } = parsePort(env.PORT || env.SERVER_PORT);
+  const pc = choosePort(env);
   const drv = (env.DB_DRIVER || 'auto').toLowerCase();
   return {
-    port,
-    socketPath,
-    host: env.HOST || '0.0.0.0',
+    port: pc.port,
+    socketPath: pc.socketPath,
+    portSource: pc.source,
+    portConflict: pc.conflict,
+    host: env.HOST?.trim() || '0.0.0.0',
     basePath: normalizeBasePath(env.BASE_PATH),
     dataDir: path.resolve(root, env.DATA_DIR || 'data'),
     secretKey: env.ARSHIA_SECRET_KEY || undefined,

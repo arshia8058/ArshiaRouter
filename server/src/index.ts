@@ -3,10 +3,27 @@ import { createContext } from './context.js';
 import { buildApp } from './app.js';
 import { loadNodeSqlite } from './db/driver.js';
 import { loadDotEnv } from './runtime.js';
+import { detectPlatform, resolvePublicUrl, resolveStatic, type PublicUrl } from './services/publicurl.js';
+import { bannerLines, listeningLines, localUrlFor, readyLines, sourceLabel } from './startup.js';
+import type { AddressInfo } from 'node:net';
+
+const print = (lines: string[]) => console.log(lines.join('\n'));
 
 async function main() {
-  loadDotEnv();
+  const hadServerPort = !!process.env.SERVER_PORT?.trim();
+  const fromFile = loadDotEnv();
+  // A PORT written in .env must not override the port the hosting panel allocated (Pterodactyl SERVER_PORT).
+  let droppedFilePort: string | null = null;
+  if (fromFile.includes('PORT') && hadServerPort && process.env.PORT?.trim() !== process.env.SERVER_PORT?.trim()) {
+    droppedFilePort = process.env.PORT ?? '';
+    delete process.env.PORT;
+  }
   const config = loadConfig();
+  print(bannerLines(config.version));
+  if (droppedFilePort !== null) {
+    console.log(`[startup] PORT=${droppedFilePort} در فایل .env نادیده گرفته شد چون هاست SERVER_PORT=${process.env.SERVER_PORT} داده است.`);
+    console.log(`[startup] Ignored PORT=${droppedFilePort} from .env because the host set SERVER_PORT=${process.env.SERVER_PORT}.`);
+  }
   if (config.dbDriver === 'sqljs' || (config.dbDriver === 'auto' && !loadNodeSqlite())) {
     console.log(`[db] node:sqlite در Node ${process.version} در دسترس نیست؛ از درایور sql.js (WASM) استفاده می‌شود.`);
   }
@@ -74,19 +91,47 @@ async function main() {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGHUP', () => void shutdown('SIGHUP'));
 
+  // 1) listen first — nothing below may delay the port opening
   if (config.socketPath) {
     await app.listen({ path: config.socketPath });
   } else {
     await app.listen({ port: config.port, host: config.host });
   }
-  const where = config.socketPath ? `socket ${config.socketPath}` : `http://${config.host}:${config.port}`;
+  const addr = app.server.address();
+  const actualPort = config.socketPath ? null : typeof addr === 'object' && addr ? (addr as AddressInfo).port : config.port;
+  ctx.listenPort = actualPort ?? undefined;
+  const platform = detectPlatform();
+  print(listeningLines(config, actualPort, platform));
+
+  // 2) then work out the public address (env → host IP → saved → discovery, max ~3.5 s) and print it
+  let resolved: PublicUrl | null = null;
+  try {
+    resolved = config.socketPath
+      ? resolveStatic({ port: undefined, basePath: config.basePath, savedOrigin: ctx.publicUrl.savedOrigin })
+      : await resolvePublicUrl({ port: actualPort ?? undefined, basePath: config.basePath, savedOrigin: ctx.publicUrl.savedOrigin });
+  } catch {
+    resolved = null;
+  }
+  // an admin may already have opened the panel during discovery; a learned origin beats discovery/fallback
+  const cur = ctx.publicUrl.value;
+  if (resolved && (!cur || !['discovered', 'fallback', 'saved'].includes(resolved.source))) ctx.publicUrl.set(resolved);
+  const shown = ctx.publicUrl.value;
+  print(
+    readyLines({
+      config,
+      publicUrl: shown,
+      localUrl: actualPort ? localUrlFor(config, actualPort) : null,
+      setupToken: ctx.auth.currentSetupToken(),
+      setupTokenFile: ctx.auth.setupTokenFile,
+      dbLabel: ctx.db.driver === 'node' ? 'node:sqlite' : 'sql.js (WASM)'
+    })
+  );
   ctx.logs.event(
     'info',
     'process',
-    `ArshiaRouter ${config.version} listening on ${where}${config.basePath || '/'} (Node ${process.version}, db: ${ctx.db.driver === 'node' ? 'node:sqlite' : 'sql.js'}, data: ${config.dataDir})`
+    `ArshiaRouter ${config.version} started — panel: ${shown?.panelUrl ?? `socket ${config.socketPath}`}${shown ? ` (${sourceLabel(shown.source)})` : ''}, port: ${actualPort ?? 'socket'} (${config.socketPath ? 'socket' : config.portSource}), Node ${process.version}`
   );
 }
-
 main().catch((err) => {
   console.error('\n[ArshiaRouter] خطا در راه‌اندازی برنامه:');
   console.error(err instanceof Error ? err.message : err);

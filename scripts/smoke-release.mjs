@@ -2,8 +2,9 @@
 /**
  * End-to-end test of the release ZIP exactly as a user would run it:
  * unzip into an empty temp dir (no node_modules), run `node index.js` from ANOTHER cwd with PORT + BASE_PATH,
- * do first-run setup with the token from data/setup-token.txt, add a mock provider, run streaming and
- * non-streaming chat calls, restart and confirm everything persisted, then boot once on a unix socket PORT.
+ * check the startup console (READY block with panel URL, never 0.0.0.0), do first-run setup with the token from data/setup-token.txt, add a mock provider, run streaming and
+ * non-streaming chat calls, restart and confirm everything persisted, boot once Pterodactyl-style (only SERVER_PORT +
+ * SERVER_IP set) and once on a unix socket PORT.
  *
  *   node scripts/smoke-release.mjs [--zip release/ArshiaRouter-vX.zip] [--expect-driver node|sqljs]
  *   NODE_BIN=/path/to/node20  selects the Node binary used to run the release (default: current node)
@@ -80,11 +81,13 @@ let child = null;
 let output = '';
 async function start(env) {
   output = '';
-  child = spawn(nodeBin, [path.join(dir, 'index.js')], { cwd: otherCwd, env: { ...process.env, NODE_PATH: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const fullEnv = { ...process.env, NODE_PATH: '', ...env };
+  for (const k of ['PORT', 'SERVER_PORT', 'SERVER_IP', 'P_SERVER_IP', 'HOST', 'DOMAIN', 'PUBLIC_BASE_URL', 'FORCE_HOST']) if (!(k in env)) delete fullEnv[k];
+  child = spawn(nodeBin, [path.join(dir, 'index.js')], { cwd: otherCwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', (d) => (output += d));
   child.stderr.on('data', (d) => (output += d));
   const t0 = Date.now();
-  while (!/listening on/.test(output)) {
+  while (!/READY/.test(output) || !/└─+┘/.test(output)) {
     if (child.exitCode !== null) throw new Error(`app exited (${child.exitCode}):\n${output}`);
     if (Date.now() - t0 > 20000) throw new Error(`app did not start:\n${output}`);
     await new Promise((r) => setTimeout(r, 100));
@@ -117,9 +120,13 @@ async function req(method, p, body, headers = {}) {
 }
 
 try {
-  const env = { PORT: String(port), BASE_PATH: BASE, HOST: '127.0.0.1' };
+  const env = { PORT: String(port), BASE_PATH: BASE, HOST: '127.0.0.1', PUBLIC_IP_DISCOVERY: 'false' };
   await start(env);
-  const driverLine = /db: (node:sqlite|sql\.js)/.exec(output)?.[1];
+  const driverLine = /DB:\s+(node:sqlite|sql\.js)/.exec(output)?.[1];
+  assert(output.includes(`Port: ${port} (`) && output.includes('from PORT'), 'console says port + PORT env');
+  assert(output.includes(`Local:     http://127.0.0.1:${port}${BASE}/`), 'console prints local URL with base path');
+  assert(/آدرس پنل:\s+http:\/\/127\.0\.0\.1:\d+\/router\//.test(output) && output.includes('DOMAIN'), 'fallback panel URL + DOMAIN hint');
+  assert(!output.includes('0.0.0.0'), 'never prints 0.0.0.0');
   console.log(`  · started; driver=${driverLine}`);
   if (expectDriver) assert((expectDriver === 'node' ? 'node:sqlite' : 'sql.js') === driverLine, `expected driver ${expectDriver}`);
   assert(fs.existsSync(path.join(dir, 'data')), 'data dir created next to index.js (not in cwd)');
@@ -127,6 +134,7 @@ try {
   const tokenFile = path.join(dir, 'data', 'setup-token.txt');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
   assert(output.includes(token), 'setup token printed to console');
+  assert(output.includes(`Setup token: ${token}`) && output.includes('Setup URL:'), 'setup URL + token in READY block');
   ok(`data/ created next to index.js; setup token printed and saved (${path.relative(dir, tokenFile)})`);
 
   // panel under base path
@@ -192,6 +200,19 @@ try {
   const sys = await req('GET', `${BASE}/api/admin/system`);
   ok(`restart: admin, provider (key decrypts), API key and ${n} request logs persisted; system reports ${sys.json.dbDriver}, node ${sys.json.node}`);
   await stop();
+
+  // Pterodactyl / Bot-Hosting: only SERVER_PORT + SERVER_IP, no PORT, default HOST
+  {
+    const sp = await freePort();
+    await start({ SERVER_PORT: String(sp), SERVER_IP: '203.0.113.10', P_SERVER_UUID: 'smoke-uuid', PUBLIC_IP_DISCOVERY: 'false' });
+    assert(output.includes(`http://203.0.113.10:${sp}/`) && output.includes(`http://203.0.113.10:${sp}/v1`), 'panel + API URL from SERVER_IP:SERVER_PORT');
+    assert(output.includes('from SERVER_PORT') && output.includes('Pterodactyl'), 'console names SERVER_PORT + platform');
+    assert(!output.includes('0.0.0.0'), 'never prints 0.0.0.0');
+    const h = await fetch(`http://127.0.0.1:${sp}/healthz`);
+    assert(h.status === 200, 'listening on SERVER_PORT');
+    await stop();
+    ok(`Pterodactyl-style env: listens on SERVER_PORT ${sp}, prints http://203.0.113.10:${sp}/`);
+  }
 
   // PORT as unix socket (Passenger / iisnode style)
   if (process.platform !== 'win32') {

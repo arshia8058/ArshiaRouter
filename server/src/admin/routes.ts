@@ -676,11 +676,29 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         dataDir: ctx.config.dataDir,
         dbDriver: ctx.db.driver === 'node' ? 'node:sqlite' : 'sql.js (WASM)',
         basePath: ctx.config.basePath || '/',
+        publicUrl: ctx.publicUrl.value?.panelUrl ?? null,
+        apiBaseUrl: ctx.publicUrl.value?.apiBaseUrl ?? null,
+        port: ctx.config.socketPath ? null : listenPort(ctx),
+        portSource: ctx.config.socketPath ? 'socket' : ctx.config.portSource,
         dbSize,
         schemaVersion: schemaVersion(),
         encryptionKeySource: ctx.keySource,
         counts,
         inflight: engine.inflightCount
+      };
+    });
+
+    scope.get('/api/admin/public-url', async () => {
+      const v = ctx.publicUrl.value;
+      return {
+        panelUrl: v?.panelUrl ?? null,
+        apiBaseUrl: v?.apiBaseUrl ?? null,
+        source: v?.source ?? null,
+        warning: v?.warning ?? null,
+        learnedOrigin: ctx.publicUrl.savedOrigin,
+        port: ctx.config.socketPath ? null : listenPort(ctx),
+        portSource: ctx.config.socketPath ? 'socket' : ctx.config.portSource,
+        basePath: ctx.config.basePath || '/'
       };
     });
 
@@ -720,4 +738,9 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       }
     });
   });
+}
+
+/** Port the server actually listens on (config.port may be 0 in tests). */
+function listenPort(ctx: AppContext): number {
+  return ctx.listenPort ?? ctx.config.port;
 }

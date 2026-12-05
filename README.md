@@ -128,16 +128,43 @@ README-INSTALL.md راهنمای کوتاه نصب
 >
 > فقط **یک نمونه** از برنامه اجرا شود. در حالت `sql.js` (Node 20) اگر هاست چند پروسه هم‌زمان بالا بیاورد، پروسهٔ دوم با پیام «پایگاه داده در حال استفاده…» متوقف می‌شود؛ در این حالت تعداد پروسه‌های Passenger را ۱ بگذارید (مثلاً `PassengerMaxPoolSize 1` در صورت دسترسی) یا Node 22.13+ را انتخاب کنید.
 
+### هاست‌های Pterodactyl (Bot-Hosting و هاست‌های مشابه بات/Node)
+
+هاست‌هایی که پنلشان Pterodactyl است (مثل **Bot-Hosting**) به هر سرور یک IP و یک پورت اختصاص می‌دهند و آن را با متغیرهای `SERVER_IP` و `SERVER_PORT` به برنامه می‌دهند. ArshiaRouter هر دو را خودش می‌خواند؛ **لازم نیست پورت را دستی تنظیم کنید.**
+
+1. یک سرور Node.js بسازید (Node 20 یا بالاتر؛ ۲۲ بهتر است).
+2. در **File Manager** فایل ZIP را آپلود و **Unarchive/Extract** کنید تا `index.js` مستقیم در پوشهٔ اصلی (`/home/container`) باشد.
+3. اگر Egg فیلدی مثل **Main file / Startup file** دارد، آن را `index.js` بگذارید. نصب پکیج‌ها (`npm install`) لازم نیست؛ `package.json` هیچ وابستگی ندارد.
+4. **Start** را بزنید. چند ثانیه بعد کنسول چیزی شبیه این نشان می‌دهد:
+
+```
+[startup] پلتفرم / Platform: Pterodactyl (Bot-Hosting و هاست‌های مشابه)
+[startup] پورت / Port: 25087 (از متغیر SERVER_PORT / from SERVER_PORT)
+  ✅ ArshiaRouter آماده است / READY
+  آدرس پنل:              http://185.244.12.34:25087/
+  آدرس API (Base URL):   http://185.244.12.34:25087/v1
+     توکن راه‌اندازی / Setup token: …
+```
+
+5. «آدرس پنل» را در مرورگر باز کنید و با «توکن راه‌اندازی» حساب مدیر را بسازید.
+
+نکته‌ها:
+- اگر هاست IP داخلی (مثلاً `0.0.0.0` یا `172.x`) بدهد، برنامه IP عمومی را خودکار از اینترنت پیدا می‌کند. اگر این هم نشد، آدرس `127.0.0.1` با هشدار چاپ می‌شود؛ در این حالت متغیر `DOMAIN` (یا `PUBLIC_BASE_URL`) را تنظیم کنید.
+- اگر دامنه دارید و به همین سرور اشاره می‌کند: `DOMAIN=example.com` (آدرس می‌شود `http://example.com:PORT/`) یا اگر پشت Cloudflare/HTTPS است `PUBLIC_BASE_URL=https://example.com`.
+- متغیر `PORT` را در این هاست‌ها تنظیم نکنید و `PORT=` را در فایل `.env` ننویسید؛ پورت باید همان `SERVER_PORT` هاست باشد. (اگر `PORT` فقط در `.env` باشد و هاست `SERVER_PORT` بدهد، مقدار `.env` نادیده گرفته می‌شود و در کنسول گفته می‌شود.)
+- وقتی یک‌بار با آدرس درست وارد پنل شوید، برنامه همان آدرس را به خاطر می‌سپارد و در اجراهای بعدی از آن استفاده می‌کند. آدرس پنل و Base URL برای کلاینت‌ها همیشه در **داشبورد → «آدرس اتصال»** با دکمهٔ کپی نمایش داده می‌شود.
+
 ### سرور مجازی (VPS)
 
 ```bash
 mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
 # فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
-unzip ArshiaRouter-v1.0.0.zip
+unzip ArshiaRouter-v1.0.1.zip
 node index.js                 # پورت پیش‌فرض 3000
 PORT=8080 node index.js       # پورت دلخواه
 ```
 
+آدرس کامل پنل و API چند ثانیه بعد از اجرا در کنسول چاپ می‌شود («آدرس پنل»). به‌طور معمول:
 پنل: `http://SERVER_IP:PORT/` — API: `http://SERVER_IP:PORT/v1`
 (با `BASE_PATH=/router`: پنل `http://SERVER_IP:PORT/router/` و API `http://SERVER_IP:PORT/router/v1`)
 
@@ -195,8 +222,14 @@ npm run build && npm start      # یا: npm run package  ← ساخت ZIP در r
 
 | متغیر | پیش‌فرض | توضیح |
 |---|---|---|
-| `PORT` (یا `SERVER_PORT`) | `3000` | پورت HTTP؛ اگر عدد نباشد (مسیر Unix socket / named pipe که Passenger یا iisnode می‌دهند) روی همان سوکت گوش می‌دهد |
-| `HOST` | `0.0.0.0` | آدرس گوش دادن |
+| `PORT` | — | پورت HTTP (اولویت اول). اگر عدد نباشد (مسیر Unix socket / named pipe که Passenger یا iisnode می‌دهند) روی همان سوکت گوش می‌دهد |
+| `SERVER_PORT` | — | پورتی که Pterodactyl/Bot-Hosting اختصاص می‌دهد؛ اگر `PORT` نباشد استفاده می‌شود. اگر هیچ‌کدام نباشد: `3000` |
+| `HOST` | `0.0.0.0` | آدرس گوش دادن (روی همهٔ کارت‌های شبکه). این آدرسِ باز کردن پنل نیست |
+| `PUBLIC_BASE_URL` | — | آدرس کامل عمومی، مثلاً `https://ai.example.com` یا `https://example.com/router`؛ همین در کنسول و پنل نمایش داده می‌شود |
+| `DOMAIN` | — | دامنهٔ شما: `example.com` (→ `http://example.com:PORT/`)، `example.com:8443`، یا با scheme مثل `https://example.com` |
+| `FORCE_HOST` | — | مثل `DOMAIN` ولی بر همه‌چیز اولویت دارد (برای وقتی تشخیص خودکار اشتباه است) |
+| `SERVER_IP` / `P_SERVER_IP` | (هاست می‌دهد) | IP سرور در Pterodactyl؛ اگر عمومی باشد در آدرس پنل استفاده می‌شود |
+| `PUBLIC_IP_DISCOVERY` | `true` | با `false` برنامه برای پیدا کردن IP عمومی به ipify / ifconfig.me / 1.1.1.1 درخواست نمی‌زند |
 | `BASE_PATH` | — | زیرمسیری که برنامه زیر آن نصب شده (مثلاً `/router`). پنل، API مدیریت و `/v1` همه زیر همین مسیر کار می‌کنند |
 | `DATA_DIR` | `./data` کنار `index.js` | پوشهٔ ماندگار (دیتابیس، کلید رمزنگاری، توکن راه‌اندازی). اگر نباشد ساخته می‌شود و قابل‌نوشتن بودنش بررسی می‌شود |
 | `DB_DRIVER` | `auto` | `auto` / `node` (node:sqlite) / `sqljs` (WebAssembly) |
@@ -204,6 +237,8 @@ npm run build && npm start      # یا: npm run package  ← ساخت ZIP در r
 | `ARSHIA_SECRET_KEY` | — | کلید اصلی رمزنگاری (حداقل ۳۲ نویسه). اگر تعیین نشود، فایل `data/secret.key` ساخته می‌شود |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | — | ساخت خودکار حساب مدیر در اولین اجرا (بدون نیاز به توکن) |
 | `WEB_DIR` | `./public` (Release) / `./dist/web` (سورس) | مسیر فایل‌های پنل |
+
+ترتیب پیدا کردن آدرس عمومی برای نمایش در کنسول و پنل: `FORCE_HOST` ← `PUBLIC_BASE_URL` ← `DOMAIN` ← دامنهٔ Railway/Render/Replit ← `SERVER_IP`/`P_SERVER_IP` (اگر عمومی باشد) ← آدرسی که مدیر آخرین بار با آن وارد پنل شده ← تشخیص خودکار IP عمومی (حداکثر ۳٫۵ ثانیه، بعد از شروع به گوش دادن) ← `127.0.0.1` با هشدار.
 
 نمونهٔ کامل در [`.env.example`](.env.example).
 
@@ -405,6 +440,9 @@ console.log(r.choices[0].message.content);
 | «فایل …-wal وجود دارد» روی Node 20 | دیتابیس آخرین بار با Node 22 باز بوده و درست بسته نشده؛ یک بار با Node 22.13+ اجرا و متوقف کنید |
 | پنل زیر زیرمسیر سفید است یا API خطای 404 می‌دهد | `BASE_PATH` را دقیقاً برابر زیرمسیر Application URL بگذارید و Restart کنید |
 | صفحه «Panel is not built» نشان می‌دهد | پوشهٔ `public/` از ZIP کامل Extract نشده؛ دوباره Extract کنید (در اجرای سورس: `npm run build`) |
+| کنسول فقط `0.0.0.0` نشان می‌دهد / آدرس پنل را نمی‌دانم (نسخهٔ 1.0.0) | به 1.0.1 یا بالاتر به‌روزرسانی کنید؛ خط «آدرس پنل:» در کنسول آدرس کامل را نشان می‌دهد |
+| آدرس پنل در کنسول `127.0.0.1` است | IP عمومی پیدا نشد؛ `DOMAIN` یا `PUBLIC_BASE_URL` را تنظیم کنید |
+| روی Bot-Hosting/Pterodactyl پنل باز نمی‌شود | متغیر `PORT` (و `PORT=` در `.env`) را حذف کنید تا `SERVER_PORT` هاست استفاده شود؛ در کنسول خط «Port: … (from SERVER_PORT)» را ببینید |
 | توکن راه‌اندازی را ندارم | خروجی کنسول یا فایل `data/setup-token.txt`؛ یا با `ADMIN_USERNAME`/`ADMIN_PASSWORD` اجرا کنید |
 | رمز مدیر را فراموش کرده‌ام | سرویس را متوقف کنید، با `sqlite3 data/arshiarouter.db "DELETE FROM admins; DELETE FROM sessions;"` حساب را حذف و دوباره راه‌اندازی کنید (سایر داده‌ها حفظ می‌شوند) |
 | «دسترسی به آدرس‌های داخلی/خصوصی غیرفعال است» | برای Providerهای محلی، در تنظیمات «اجازهٔ آدرس‌های محلی» را روشن کنید |

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeAny, z } from 'zod';
 import type { AppContext } from '../context.js';
 import type { SessionInfo } from '../services/auth.js';
+import { originFromRequest } from '../services/publicurl.js';
 
 export const SESSION_COOKIE = 'ar_session';
 export const CSRF_HEADER = 'x-arshia-csrf';
@@ -59,5 +60,13 @@ export function requireSession(ctx: AppContext) {
     if (!session) return reply.code(401).send({ error: 'نشست معتبر نیست؛ دوباره وارد شوید', code: 'unauthorized' });
     if (!checkCsrf(req)) return reply.code(403).send({ error: 'درخواست از مبدأ نامعتبر', code: 'csrf' });
     req.session = session;
+    // Learn the public origin from the admin's own (authenticated) browser visit.
+    try {
+      if (ctx.publicUrl.learn(originFromRequest(req.headers, req.protocol))) {
+        ctx.logs.event('info', 'network', `Public address learned from admin visit: ${ctx.publicUrl.savedOrigin}`);
+      }
+    } catch {
+      /* never block a request on this */
+    }
   };
 }

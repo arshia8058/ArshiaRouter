@@ -55,13 +55,7 @@ export class AuthService {
     } catch {
       /* ignore */
     }
-    if (!this.config.quiet) {
-      console.log('\n================ ArshiaRouter first-run setup ================');
-      console.log(' No admin account exists yet. Open the panel and use this setup token:');
-      console.log(`   ${this.setupToken}`);
-      console.log(` (also saved to ${this.setupTokenFile})`);
-      console.log('===============================================================\n');
-    }
+    // The token is printed by index.ts in the READY block, next to the panel URL.
   }
 
   /** For tests. */

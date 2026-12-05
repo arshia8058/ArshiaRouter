@@ -13,6 +13,7 @@ import { SlidingWindowLimiter, LoginGuard } from './security/ratelimit.js';
 import { AuthService } from './services/auth.js';
 import { HealthChecker } from './services/healthcheck.js';
 import { ensureWritableDataDir } from './datadir.js';
+import { PublicUrlService } from './services/publicurl.js';
 
 export interface AppContext {
   config: AppConfig;
@@ -28,6 +29,9 @@ export interface AppContext {
   healthChecker: HealthChecker;
   ipLimiter: SlidingWindowLimiter;
   loginGuard: LoginGuard;
+  publicUrl: PublicUrlService;
+  /** Actual TCP port after listen() (set by index.ts). */
+  listenPort?: number;
   startedAt: number;
   keySource: 'env' | 'file' | 'generated';
   dbFile: string;
@@ -63,6 +67,10 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
     healthChecker,
     ipLimiter: new SlidingWindowLimiter(60_000),
     loginGuard: new LoginGuard(5, 60_000, 60 * 60_000),
+    publicUrl: new PublicUrlService(config.basePath, {
+      load: () => settings.getState('publicOrigin'),
+      save: (o) => settings.setState('publicOrigin', o)
+    }),
     startedAt: Date.now(),
     keySource: mk.source,
     dbFile,

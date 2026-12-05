@@ -152,10 +152,13 @@ function SystemInfo() {
             ['رکورد درخواست', fa(data.counts.requests)],
             ['رکورد رخداد', fa(data.counts.events)],
             ['درخواست جاری', fa(data.inflight)],
+            ['پورت', data.port ? `${data.port} (${data.portSource})` : 'سوکت هاست'],
             ['منبع کلید رمزنگاری', data.encryptionKeySource === 'env' ? 'متغیر محیطی' : 'فایل secret.key']
           ].map(([k, v]) => (
             <div key={k as string}><dt className="text-muted">{k}</dt><dd className="ltr text-right font-medium">{v}</dd></div>
           ))}
+          {data.publicUrl && <div className="col-span-2"><dt className="text-muted">آدرس عمومی پنل</dt><dd className="ltr break-all text-left font-mono">{data.publicUrl}</dd></div>}
+          {data.apiBaseUrl && <div className="col-span-2"><dt className="text-muted">Base URL برای کلاینت‌ها</dt><dd className="ltr break-all text-left font-mono">{data.apiBaseUrl}</dd></div>}
           <div className="col-span-2"><dt className="text-muted">پوشهٔ داده</dt><dd className="ltr break-all text-left font-mono">{data.dataDir}</dd></div>
         </dl>
       )}

@@ -107,6 +107,16 @@ export class SettingsService {
     this.emit();
   }
 
+  /** Small internal key/value state stored next to the settings (not part of backups). */
+  getState(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(`state:${key}`) as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setState(key: string, value: string): void {
+    this.write(`state:${key}`, value, true);
+  }
+
   onChange(fn: (s: AllSettings) => void): void {
     this.listeners.push(fn);
   }
@@ -115,7 +125,7 @@ export class SettingsService {
     for (const l of this.listeners) l(this.cache);
   }
 
-  private write(key: string, value: unknown) {
-    this.db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+  private write(key: string, value: unknown, raw = false) {
+    this.db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, raw ? String(value) : JSON.stringify(value));
   }
 }

@@ -1,7 +1,8 @@
 import { useApi } from '../lib/hooks';
-import { Badge, Card, EmptyState, ErrorBanner, Loading, PageHeader, StatCard, StatusDot, Button } from '../components/ui';
+import { Badge, Card, EmptyState, ErrorBanner, Loading, PageHeader, StatCard, StatusDot, Button, IconButton, useToast } from '../components/ui';
 import { AreaChart, BarList, Ring } from '../components/charts';
-import { ago, compact, duration, fa, ms, pct, timeOnly, usd } from '../lib/format';
+import { ago, compact, copyText, duration, fa, ms, pct, timeOnly, usd } from '../lib/format';
+import { BASE } from '../lib/api';
 
 export const STATUS_LABEL: Record<string, { label: string; tone: 'ok' | 'bad' | 'warn' | 'default' }> = {
   healthy: { label: 'سالم', tone: 'ok' },
@@ -33,6 +34,7 @@ export function DashboardPage({ navigate }: { navigate: (r: string) => void }) {
       <ErrorBanner error={error} onRetry={reload} />
       {d && (
         <div className="space-y-4">
+          <ConnectionCard />
           {d.providers.total === 0 && (
             <Card>
               <EmptyState
@@ -130,5 +132,55 @@ export function DashboardPage({ navigate }: { navigate: (r: string) => void }) {
         </div>
       )}
     </>
+  );
+}
+
+const SOURCE_FA: Record<string, string> = {
+  FORCE_HOST: 'متغیر FORCE_HOST',
+  PUBLIC_BASE_URL: 'متغیر PUBLIC_BASE_URL',
+  DOMAIN: 'متغیر DOMAIN',
+  RAILWAY_PUBLIC_DOMAIN: 'دامنهٔ Railway',
+  RENDER_EXTERNAL_URL: 'آدرس Render',
+  REPLIT_DEV_DOMAIN: 'دامنهٔ Replit',
+  SERVER_IP: 'IP سرور از هاست',
+  P_SERVER_IP: 'IP سرور از هاست',
+  saved: 'ذخیره‌شده از بازدید قبلی پنل',
+  learned: 'آدرسی که همین الان با آن وارد پنل شدید',
+  discovered: 'تشخیص خودکار IP عمومی',
+  fallback: 'پیش‌فرض محلی (آدرس عمومی پیدا نشد)'
+};
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const toast = useToast();
+  return (
+    <div>
+      <div className="mb-1 text-xs text-muted">{label}</div>
+      <div className="flex items-center gap-2">
+        <code className="ltr flex-1 break-all rounded-lg bg-panel2 px-3 py-2 text-xs">{value}</code>
+        <IconButton icon="copy" label={`کپی ${label}`} onClick={async () => toast((await copyText(value)) ? 'کپی شد' : 'کپی ناموفق بود', 'ok')} />
+      </div>
+    </div>
+  );
+}
+
+/** Public panel URL and the /v1 base URL clients should use. */
+export function ConnectionCard() {
+  const { data } = useApi<any>('/api/admin/public-url', { interval: 60_000 });
+  // what the server detected, else what this browser is using right now
+  const browserPanel = `${window.location.origin}${BASE}/`;
+  const panel: string = data?.panelUrl ?? browserPanel;
+  const apiBase: string = data?.apiBaseUrl ?? `${window.location.origin}${BASE}/v1`;
+  return (
+    <Card title="آدرس اتصال" action={data?.source ? <Badge tone={data.source === 'fallback' ? 'warn' : 'default'}>{SOURCE_FA[data.source] ?? data.source}</Badge> : undefined}>
+      <div className="grid gap-3 md:grid-cols-2">
+        <CopyRow label="آدرس پنل" value={panel} />
+        <CopyRow label="Base URL برای کلاینت‌ها (OpenAI SDK)" value={apiBase} />
+      </div>
+      {data?.warning && <div className="mt-3 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">{data.warning}</div>}
+      <div className="mt-2 text-[11px] text-muted">
+        {data?.port ? <>پورت: <span className="ltr num">{data.port}</span> (از {data.portSource === 'default' ? 'مقدار پیش‌فرض' : <span className="ltr">{data.portSource}</span>}) · </> : null}
+        اگر دامنه دارید، متغیر <code className="ltr">DOMAIN</code> یا <code className="ltr">PUBLIC_BASE_URL</code> را در هاست تنظیم کنید.
+      </div>
+    </Card>
   );
 }
