@@ -274,3 +274,40 @@ Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر �
 - **Model Testing** (`services/modeltest.ts`): درخواست مستقیم با Adapter و کلید Provider (بدون Planner)، اعتبارسنجی شکل پاسخ (choices / embedding / chunkهای SSE)، `sanitizeError` (حذف خود کلید و هر رشتهٔ شبیه کلید)، اجرای گروهی با هم‌زمانی محدود.
 - **نگهداری** (`services/maintenance.ts`): پاک‌سازی ساعتی و بلافاصله پس از تغییر تنظیمات نگهداری برای `request_logs`، `combo_runs`، `model_tests` و `events`.
 - **پنل**: صفحات `Combos.tsx` و `ModelTesting.tsx`؛ مسیریابی به تب «Router و Routing» در تنظیمات و تاریخچهٔ درخواست‌ها به صفحهٔ گزارش‌ها منتقل شد (لینک‌های قدیمی `#/router` و `#/requests` همچنان کار می‌کنند). تم تیرهٔ خنثی با رنگ تأکیدی نارنجی و Sidebar گروه‌بندی‌شده با الهام از 9Router — بدون کپی کد.
+
+---
+
+## ۵. نسخهٔ 1.3 — به‌روزرسانی از داخل پنل (Self-update)
+
+### ۵.۱ بررسی به‌روزرسان Amyrax Panel (v1.12.1، MIT)
+
+در `scripts/panel-updates.cjs` بستهٔ ریلیز Amyrax: بررسی `releases/latest` مخزن عمومی (هر ساعت، با کش نتیجه)، تطبیق نام asset و الزام `digest` با SHA-256، باز کردن ZIP با یک پارسر دستی روی `zlib.inflateRawSync` (بررسی CRC و نام‌های ناامن)، کامپایل بدون اجرای `index.js` با `vm.Script` برای کشف فایل خراب، نصب نسخه در یک پوشهٔ جدا داخل پوشهٔ داده (`.amyrax-updates/versions/<id>`) و اجرای `npm ci`، پشتیبان از فایل‌های JSON داده، و یک **راه‌انداز (supervisor)** که `index.js` اصلی را والد نگه می‌دارد و نسخهٔ فعال را به‌عنوان فرزند با کانال IPC اجرا می‌کند: درخواست راه‌اندازی مجدد با کد خروج ۷۵، دورهٔ آزمایشی با پیام `ready` + health check، و بازگشت خودکار به نسخهٔ قبل در صورت شکست.
+
+آنچه برداشته شد (بازنویسی، نه کپی): الگوی ناظر والد/فرزند با کد خروج ۷۵ و پیام ready، دورهٔ آزمایشی و بازگشت خودکار، پارسر ZIP مستقل با بررسی‌های امنیتی، کامپایل آزمایشی bundle. آنچه متفاوت است: ArshiaRouter وابستگی ندارد (`npm ci` لازم نیست)، فایل‌ها **درجا** در پوشهٔ برنامه جایگزین می‌شوند (همان قالب تک‌ZIP و `node index.js`)، مخزن خصوصی با توکن رمزنگاری‌شده پشتیبانی می‌شود، بارگذاری دستی ZIP و دکمه/CLI بازگشت وجود دارد. هیچ قابلیت VPN/کانفیگ Amyrax منتقل نشده است.
+
+### ۵.۲ ساختار
+
+```
+server/src/index.ts          نقطهٔ ورود: --rollback ← CLI | ناظر | import('./main.js') (سرور، با lazy import تا ناظر سبک بماند)
+server/src/main.ts           سرور (قبلاً index.ts)؛ پیام ready به ناظر، خروج 75 برای راه‌اندازی مجدد
+server/src/update/
+  version.ts                 مقایسهٔ SemVer (با prerelease)
+  zip.ts                     خوانندهٔ ZIP خالص (stored/deflate، CRC، محدودیت حجم/تعداد، ضد zip-slip/symlink/ZIP64/رمزدار)
+  package.ts                 اعتبارسنجی بستهٔ ArshiaRouter (فایل‌های لازم، نام/نسخهٔ package.json، بنر نسخه در index.js، کامپایل vm، مسیرهای محافظت‌شده، قانون نسخه)
+  github.ts                  Releases API با توکن اختیاری؛ دانلود asset از API با Accept: octet-stream و دنبال کردن دستی redirect بدون ارسال توکن به میزبان دیگر؛ بررسی size و digest
+  files.ts                   state.json، پشتیبان‌ها (data/backups/update-*)، staging داخل پوشهٔ برنامه، swap با rename، restore
+  service.ts                 UpdateService: تنظیمات (توکن رمزنگاری‌شده در settings state)، بررسی دوره‌ای ۶ساعته، کار نصب/بازگشت، onBoot
+  supervisor.ts              ناظر و CLI بازگشت (فقط ماژول‌های داخلی Node)
+server/src/admin/update.ts   /api/admin/update/{status,config,check,install,upload,rollback,dismiss}
+web/src/pages/UpdatePanel.tsx کارت «به‌روزرسانی» در تنظیمات ← سیستم
+```
+
+### ۵.۳ جریان نصب
+
+`check` ← `install` (یا `upload` که بلافاصله اعتبارسنجی می‌شود) ← دانلود با نوار پیشرفت ← `readZip` + `validatePackage` ← پشتیبان: `logs.flush()` + `db.backupTo()` (درایور node:sqlite: `VACUUM INTO`؛ sql.js: ذخیرهٔ اتمیک و کپی فایل) + کپی فایل‌های برنامه ← نوشتن در `.arshia-update-staging-*` کنار برنامه ← `swapIntoApp` (فایل‌ها با یک rename؛ پوشه‌ها با کنار گذاشتن قبلی؛ `index.js` آخر؛ در صورت خطا restore از پشتیبان) ← `state.pending` ← خاموشی آرام سرور و خروج با کد 75 (زیر ناظر) یا 0 (بدون ناظر).
+
+ناظر پس از کد 75 `state.pending` را می‌خواند و فرزند جدید را در حالت آزمایشی اجرا می‌کند؛ اگر پیش از پیام `arshia-ready` بسته شود یا در `ARSHIA_UPDATE_TRIAL_MS` (پیش‌فرض ۱۲۰ ثانیه) آماده نشود، فایل‌های پشتیبان را برمی‌گرداند، `lastResult` را با `rolledBack` ثبت و نسخهٔ قبلی را اجرا می‌کند. سرور جدید در `onBoot` نتیجهٔ موفق را ثبت و `pending` را پاک می‌کند. هر خروج دیگر فرزند = خروج ناظر با همان کد (رفتار Restart هاست حفظ می‌شود)؛ قطع IPC (مرگ ناظر) = خاموشی فرزند.
+
+مسیرهای محافظت‌شده: `data` (و پوشهٔ `DATA_DIR` اگر داخل پوشهٔ برنامه باشد)، `.env`، `node_modules`، `.git`، `.arshia-update*`. هیچ تغییر Schema دیتابیس در این نسخه وجود ندارد؛ تنظیمات به‌روزرسان در کلیدهای `state:update.*` جدول `settings` ذخیره می‌شوند (جزو Backup JSON نیستند).
+
+تست‌ها: `tests/unit/update.test.ts`، `tests/integration/update.test.ts`، و `scripts/e2e-update.mjs` (ZIP واقعی + پروسهٔ واقعی + GitHub شبیه‌سازی‌شدهٔ خصوصی؛ در CI ریلیز اجرا می‌شود).

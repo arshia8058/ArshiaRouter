@@ -20,6 +20,8 @@ import {
   writeStaging
 } from '../../server/src/update/files.js';
 import { fakeRelease, makeZip, startMockGithub, type MockGithub } from '../helpers/updateFixtures.js';
+import { shouldSupervise } from '../../server/src/update/supervisor.js';
+import { parseDotEnv } from '../../server/src/runtime.js';
 
 const code = (fn: () => unknown) => {
   try {
@@ -270,5 +272,24 @@ describe('backup, atomic swap and rollback on disk', () => {
     const removed = pruneBackups(p, 3);
     expect(removed.sort()).toEqual(['update-1.0.0-x0', 'update-1.0.1-x1']);
     expect(listBackups(p).map((b) => b.id)).toEqual(['update-1.0.4-x4', 'update-1.0.3-x3', 'update-1.0.2-x2']);
+  });
+});
+
+describe('supervisor decision', () => {
+  const argv = ['node', '/app/index.js'];
+  it('is off in dev unless forced, honours env over .env, and never forks under Passenger / socket PORT', () => {
+    expect(shouldSupervise({}, argv, {})).toBe(false); // not the release bundle
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1' }, argv, {})).toBe(true);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1', ARSHIA_SUPERVISED: '1' }, argv, {})).toBe(false);
+    expect(shouldSupervise({}, argv, { ARSHIA_SUPERVISOR: '1' })).toBe(true);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '0' }, argv, { ARSHIA_SUPERVISOR: '1' })).toBe(false);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1' }, [...argv, '--no-supervisor'], {})).toBe(false);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1', PASSENGER_APP_ENV: 'production' }, argv, {})).toBe(false);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1', PORT: '/tmp/passenger.sock' }, argv, {})).toBe(false);
+    expect(shouldSupervise({ ARSHIA_SUPERVISOR: '1', PORT: '3000' }, argv, {})).toBe(true);
+  });
+
+  it('parses .env without touching process.env', () => {
+    expect(parseDotEnv('# c\nA=1\nexport B="two words"\nC=x # comment\nbad line')).toEqual({ A: '1', B: 'two words', C: 'x' });
   });
 });

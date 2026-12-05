@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appDir, isBundle, loadDotEnv } from '../runtime.js';
+import { appDir, isBundle, loadDotEnv, readDotEnv } from '../runtime.js';
 import {
   RESTART_EXIT_CODE,
   listBackups,
@@ -38,14 +38,15 @@ const truthy = (v: string | undefined) => ['1', 'true', 'on', 'yes'].includes((v
 const falsy = (v: string | undefined) => ['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase());
 
 /** Whether this process should become the supervisor instead of running the server itself. */
-export function shouldSupervise(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv): boolean {
+export function shouldSupervise(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv, fileEnv: Record<string, string> = readDotEnv()): boolean {
   if (env.ARSHIA_SUPERVISED === '1') return false; // we are the child
-  if (falsy(env.ARSHIA_SUPERVISOR) || argv.includes('--no-supervisor')) return false;
-  const forced = truthy(env.ARSHIA_SUPERVISOR);
+  const setting = env.ARSHIA_SUPERVISOR ?? fileEnv.ARSHIA_SUPERVISOR; // the host's env wins over .env, as everywhere
+  if (falsy(setting) || argv.includes('--no-supervisor')) return false;
+  const forced = truthy(setting);
   if (!isBundle && !forced) return false; // dev / tests run the server directly
   // Passenger (cPanel) loads the startup file into its own process and hands over a socket: never fork there
   if ((globalThis as any).PhusionPassenger || env.PASSENGER_APP_ENV || env.IN_PASSENGER) return false;
-  const port = (env.PORT ?? '').trim();
+  const port = (env.PORT ?? fileEnv.PORT ?? '').trim();
   if (port && !/^\d+$/.test(port)) return false;
   if (!forced) {
     // only when index.js is the script node was started with (not require()d by another loader)

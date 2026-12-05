@@ -29,18 +29,9 @@ export function appVersion(): string {
   return cachedVersion;
 }
 
-/**
- * Minimal .env loader (KEY=VALUE per line, # comments, optional quotes). Existing environment
- * variables always win, so values set in the hosting panel override the file.
- */
-export function loadDotEnv(file = path.join(appDir(), '.env')): string[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    return [];
-  }
-  const loaded: string[] = [];
+/** Parses KEY=VALUE lines (# comments, optional quotes, optional `export`). */
+export function parseDotEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
@@ -49,9 +40,30 @@ export function loadDotEnv(file = path.join(appDir(), '.env')): string[] {
     let value = m[2];
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
     else value = value.replace(/\s+#.*$/, '').trim();
-    if (process.env[m[1]] === undefined) {
-      process.env[m[1]] = value;
-      loaded.push(m[1]);
+    out[m[1]] = value;
+  }
+  return out;
+}
+
+/** Reads .env next to index.js without touching process.env ({} when missing). */
+export function readDotEnv(file = path.join(appDir(), '.env')): Record<string, string> {
+  try {
+    return parseDotEnv(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Minimal .env loader (KEY=VALUE per line, # comments, optional quotes). Existing environment
+ * variables always win, so values set in the hosting panel override the file.
+ */
+export function loadDotEnv(file = path.join(appDir(), '.env')): string[] {
+  const loaded: string[] = [];
+  for (const [k, v] of Object.entries(readDotEnv(file))) {
+    if (process.env[k] === undefined) {
+      process.env[k] = v;
+      loaded.push(k);
     }
   }
   return loaded;
