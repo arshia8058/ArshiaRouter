@@ -759,6 +759,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const id = idParam(req);
       const body = parseBody(aliasSchema.partial(), req.body);
       if (body.name && store.listAliases().some((a) => a.name === body.name && a.id !== id)) throw new HttpError(409, 'Alias با این نام وجود دارد');
+      if (body.name && store.listCombos().some((c) => c.name === body.name)) throw new HttpError(409, 'یک Combo با این نام وجود دارد');
       const a = store.updateAlias(id, body);
       if (!a) throw new HttpError(404, 'Alias یافت نشد');
       return a;

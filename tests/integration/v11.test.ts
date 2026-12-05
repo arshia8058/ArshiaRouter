@@ -128,6 +128,19 @@ describe('v1.1: model testing, combos, gateway, usage, retention, restart', () =
     expect(r.json.choices[0].message.content).toBe('hello from up');
   });
 
+  it('5b: an alias can be neither created with nor renamed to an existing combo name', async () => {
+    expect((await t.admin('POST', '/api/admin/aliases', { name: 'smart', targets: ['B/gpt-mock'] })).status).toBe(409);
+    const a = await t.admin('POST', '/api/admin/aliases', { name: 'tmp-alias', targets: ['B/gpt-mock'] });
+    expect(a.status).toBe(200);
+    try {
+      const ren = await t.admin('PUT', `/api/admin/aliases/${a.json.id}`, { name: 'smart' });
+      expect(ren.status).toBe(409);
+      expect((await t.admin('GET', '/api/admin/aliases')).json.find((x: any) => x.id === a.json.id).name).toBe('tmp-alias');
+    } finally {
+      await t.admin('DELETE', `/api/admin/aliases/${a.json.id}`);
+    }
+  });
+
   it('6: combo fails over from the primary to the fallback and records the final model + trail', async () => {
     up.modes.set('ka', 'fail500');
     const r = await chat(t, key.secret, { model: 'smart' });
