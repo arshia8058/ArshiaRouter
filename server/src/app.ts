@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import fs from 'node:fs';
@@ -24,10 +24,23 @@ const CSP = [
   "object-src 'none'"
 ].join('; ');
 
+const BASE_REDIRECT = '/__arshia_base_redirect__';
+
 export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
+  const base = ctx.config.basePath; // '' or '/something'
   const app = Fastify({
     logger: false,
-    trustProxy: ctx.config.trustProxy,
+    // Mounted under a sub-URL (BASE_PATH): strip the prefix so every route below is base-agnostic.
+    // Requests that arrive without the prefix (hosts that strip it themselves) are served as-is.
+    rewriteUrl: base
+      ? (req) => {
+          const url = req.url ?? '/';
+          if (url === base || url.startsWith(`${base}?`)) return BASE_REDIRECT + url.slice(base.length);
+          if (url.startsWith(`${base}/`)) return url.slice(base.length);
+          return url;
+        }
+      : undefined,
+    trustProxy: ctx.config.trustProxy as any, // fastify accepts boolean | number (hops) | "a,b,cidr"
     bodyLimit: ctx.settings.general.maxRequestBodyMb * 1024 * 1024,
     keepAliveTimeout: 65_000,
     requestTimeout: 0, // long streaming responses
@@ -112,12 +125,28 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   // ---------- panel (static SPA) ----------
   const webDir = ctx.config.webDir;
-  const hasWeb = fs.existsSync(path.join(webDir, 'index.html'));
+  const indexFile = path.join(webDir, 'index.html');
+  const hasWeb = fs.existsSync(indexFile);
+  // index.html is served with the mount point injected, so the panel's API calls work under BASE_PATH.
+  const indexHtml = hasWeb
+    ? fs
+        .readFileSync(indexFile, 'utf8')
+        .replace('<head>', `<head>\n    <meta name="arshia-base" content="${escapeAttr(base + '/')}" />`)
+    : '';
+  const sendIndex = (reply: FastifyReply) => reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(indexHtml);
+
+  app.get(BASE_REDIRECT, async (req, reply) => {
+    const q = req.url.slice(BASE_REDIRECT.length);
+    return reply.redirect(`${base}/${q}`, 301);
+  });
+
   if (hasWeb) {
+    app.get('/', async (_req, reply) => sendIndex(reply));
+    app.get('/index.html', async (_req, reply) => sendIndex(reply));
     await app.register(fastifyStatic, {
       root: webDir,
       prefix: '/',
-      index: ['index.html'],
+      index: false,
       wildcard: true,
       cacheControl: false,
       setHeaders(res, filePath) {
@@ -131,11 +160,14 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'مسیر یافت نشد', code: 'not_found' });
     const pathOnly = req.url.split('?')[0];
     if (req.method === 'GET' && hasWeb && !pathOnly.startsWith('/assets/') && !/\.[a-z0-9]{1,8}$/i.test(pathOnly)) {
-      reply.header('cache-control', 'no-cache');
-      return reply.type('text/html; charset=utf-8').sendFile('index.html');
+      return sendIndex(reply);
     }
     return reply.code(404).type('text/plain').send(hasWeb ? 'Not found' : 'Panel is not built. Run: npm run build');
   });
 
   return app;
+}
+
+function escapeAttr(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

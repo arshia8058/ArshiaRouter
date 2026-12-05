@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApi } from '../lib/hooks';
-import { del, post, put } from '../lib/api';
+import { BASE, del, post, put } from '../lib/api';
 import { ago, compact, copyText, dateTime, fa, usd } from '../lib/format';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, IconButton, Input, Loading, Modal, NumberInput, PageHeader, SearchInput, useConfirm, useToast, cx } from '../components/ui';
 
@@ -181,7 +181,7 @@ function KeyModal({ item, onClose, onSaved }: { item: ApiKeyRow | null; onClose:
 
 function SecretModal({ name, secret, onClose }: { name: string; secret: string; onClose: () => void }) {
   const toast = useToast();
-  const base = `${window.location.origin}/v1`;
+  const base = `${window.location.origin}${BASE}/v1`;
   const curl = `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer ${secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"MODEL_NAME","messages":[{"role":"user","content":"سلام"}]}'`;
   return (
     <Modal open onClose={onClose} title={`کلید «${name}» ساخته شد`} footer={<Button variant="primary" onClick={onClose}>کلید را ذخیره کردم</Button>}>

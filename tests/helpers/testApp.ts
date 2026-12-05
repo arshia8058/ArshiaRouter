@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AddressInfo } from 'node:net';
-import { loadConfig } from '../../server/src/config.js';
+import { loadConfig, type AppConfig } from '../../server/src/config.js';
 import { createContext, type AppContext } from '../../server/src/context.js';
 import { buildApp } from '../../server/src/app.js';
 
@@ -20,7 +20,7 @@ export interface TestApp {
 export const ADMIN_USER = 'admin';
 export const ADMIN_PASS = 'Sup3r-Secret-Pass!';
 
-export async function createTestApp(opts: { dataDir?: string; createAdmin?: boolean } = {}): Promise<TestApp> {
+export async function createTestApp(opts: { dataDir?: string; createAdmin?: boolean; config?: Partial<AppConfig> } = {}): Promise<TestApp> {
   const dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'arshia-test-'));
   const config = loadConfig({
     dataDir,
@@ -30,7 +30,8 @@ export async function createTestApp(opts: { dataDir?: string; createAdmin?: bool
     webDir: path.join(dataDir, 'no-web'),
     adminUsername: opts.createAdmin === false ? undefined : ADMIN_USER,
     adminPassword: opts.createAdmin === false ? undefined : ADMIN_PASS,
-    secretKey: undefined
+    secretKey: undefined,
+    ...opts.config
   });
   const ctx = await createContext(config);
   ctx.settings.updateGeneral({ allowPrivateProviderUrls: true });
@@ -41,7 +42,7 @@ export async function createTestApp(opts: { dataDir?: string; createAdmin?: bool
 
   let cookie = '';
   if (opts.createAdmin !== false) {
-    const res = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-arshia-csrf': '1' }, payload: { username: ADMIN_USER, password: ADMIN_PASS } });
+    const res = await app.inject({ method: 'POST', url: `${config.basePath}/api/auth/login`, headers: { 'x-arshia-csrf': '1' }, payload: { username: ADMIN_USER, password: ADMIN_PASS } });
     const set = res.headers['set-cookie'];
     cookie = (Array.isArray(set) ? set[0] : String(set)).split(';')[0];
   }

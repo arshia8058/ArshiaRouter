@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import type { AppConfig } from './config.js';
 import { openDatabase } from './db/database.js';
@@ -13,6 +12,7 @@ import { ApiKeyService } from './services/apikeys.js';
 import { SlidingWindowLimiter, LoginGuard } from './security/ratelimit.js';
 import { AuthService } from './services/auth.js';
 import { HealthChecker } from './services/healthcheck.js';
+import { ensureWritableDataDir } from './datadir.js';
 
 export interface AppContext {
   config: AppConfig;
@@ -35,9 +35,9 @@ export interface AppContext {
 }
 
 export async function createContext(config: AppConfig): Promise<AppContext> {
-  fs.mkdirSync(config.dataDir, { recursive: true });
+  ensureWritableDataDir(config.dataDir);
   const dbFile = path.join(config.dataDir, 'arshiarouter.db');
-  const db = openDatabase(dbFile);
+  const db = await openDatabase(dbFile, { driver: config.dbDriver });
   const mk = loadMasterKey(config.dataDir, config.secretKey);
   const box = new SecretBox(mk.key);
   const store = new Store(db, box);
@@ -70,12 +70,7 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
       healthChecker.stop();
       logs.stop();
       await http.close().catch(() => undefined);
-      try {
-        db.pragma('wal_checkpoint(TRUNCATE)');
-      } catch {
-        /* ignore */
-      }
-      db.close();
+      db.close(); // node:sqlite: checkpoints WAL; sql.js: final atomic save
     }
   };
   if (mk.source === 'generated') logs.event('info', 'security', `Generated new master encryption key at ${path.join(config.dataDir, 'secret.key')} — back this file up.`);

@@ -1,8 +1,8 @@
-import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRawDatabase, type DB, type OpenOptions } from './driver.js';
 
-export type DB = Database.Database;
+export type { DB } from './driver.js';
 
 const MIGRATIONS: string[] = [
   // 1: initial schema
@@ -147,15 +147,15 @@ const MIGRATIONS: string[] = [
   `
 ];
 
-export function openDatabase(file: string): DB {
+export async function openDatabase(file: string, opts: OpenOptions = {}): Promise<DB> {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.pragma('cache_size = -8000'); // ~8MB page cache, keeps RAM low
-  migrate(db);
+  const db = await openRawDatabase(file, opts);
+  try {
+    migrate(db);
+  } catch (e) {
+    db.close();
+    throw e;
+  }
   return db;
 }
 

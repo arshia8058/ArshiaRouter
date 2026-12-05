@@ -1,15 +1,24 @@
 import path from 'node:path';
+import { appDir, appVersion, isBundle } from './runtime.js';
+
+/** Fastify `trustProxy` value: false, true, a hop count, or a list of trusted addresses/CIDRs/keywords. */
+export type TrustProxy = boolean | number | string;
 
 export interface AppConfig {
+  /** TCP port. Ignored when `socketPath` is set. */
   port: number;
+  /** Unix socket / named pipe path when the host passes a non-numeric PORT (Passenger, iisnode). */
+  socketPath?: string;
   host: string;
+  /** URL prefix the app is mounted under, e.g. "/router" (normalized: leading slash, no trailing slash; "" for root). */
+  basePath: string;
   dataDir: string;
   /** Optional master key (hex/base64/any string >= 32 chars). If missing a key file is generated in dataDir. */
   secretKey?: string;
   adminUsername?: string;
   adminPassword?: string;
-  /** Trust X-Forwarded-* headers (only enable behind a reverse proxy you control). */
-  trustProxy: boolean;
+  /** Which X-Forwarded-* senders to trust. Default "loopback": only a reverse proxy on the same machine. */
+  trustProxy: TrustProxy;
   logLevel: string;
   /** Directory of the built panel. */
   webDir: string;
@@ -17,29 +26,60 @@ export interface AppConfig {
   quiet: boolean;
   /** Version string shown in panel. */
   version: string;
+  /** Database driver preference: auto | node | sqljs. */
+  dbDriver: 'auto' | 'node' | 'sqljs';
 }
 
-function bool(v: string | undefined, def = false): boolean {
-  if (v === undefined || v === '') return def;
-  return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
+export function normalizeBasePath(v: string | undefined): string {
+  if (!v) return '';
+  let p = v.trim();
+  if (!p || p === '/') return '';
+  if (!p.startsWith('/')) p = '/' + p;
+  p = p.replace(/\/+/g, '/').replace(/\/+$/, '');
+  if (!/^\/[A-Za-z0-9._~\-/%]*$/.test(p)) throw new Error(`BASE_PATH نامعتبر است: ${v}`);
+  return p;
+}
+
+export function parseTrustProxy(v: string | undefined): TrustProxy {
+  if (v === undefined || v.trim() === '') return 'loopback';
+  const s = v.trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on', 'all'].includes(s)) return true;
+  if (['0', 'false', 'no', 'off', 'none'].includes(s)) return false;
+  if (/^hops?:\d+$/.test(s)) return Number(s.split(':')[1]);
+  return v.trim(); // e.g. "loopback", "127.0.0.1,10.0.0.0/8", "loopback,uniquelocal"
+}
+
+export function parsePort(raw: string | undefined): { port: number; socketPath?: string } {
+  if (raw === undefined || raw.trim() === '') return { port: 3000 };
+  const t = raw.trim();
+  if (/^\d+$/.test(t)) {
+    const n = Number(t);
+    return { port: n >= 0 && n < 65536 ? n : 3000 };
+  }
+  // Passenger / iisnode may hand over a unix socket or Windows named pipe instead of a number
+  return { port: 0, socketPath: t };
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const env = process.env;
-  const root = process.cwd();
-  const port = Number(env.PORT || env.SERVER_PORT || 3000);
+  const root = appDir();
+  const { port, socketPath } = parsePort(env.PORT || env.SERVER_PORT);
+  const drv = (env.DB_DRIVER || 'auto').toLowerCase();
   return {
-    port: Number.isFinite(port) && port > 0 ? port : 3000,
+    port,
+    socketPath,
     host: env.HOST || '0.0.0.0',
-    dataDir: path.resolve(env.DATA_DIR || path.join(root, 'data')),
+    basePath: normalizeBasePath(env.BASE_PATH),
+    dataDir: path.resolve(root, env.DATA_DIR || 'data'),
     secretKey: env.ARSHIA_SECRET_KEY || undefined,
     adminUsername: env.ADMIN_USERNAME || undefined,
     adminPassword: env.ADMIN_PASSWORD || undefined,
-    trustProxy: bool(env.TRUST_PROXY),
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
     logLevel: env.LOG_LEVEL || 'info',
-    webDir: path.resolve(env.WEB_DIR || path.join(root, 'dist', 'web')),
+    webDir: path.resolve(root, env.WEB_DIR || (isBundle ? 'public' : path.join('dist', 'web'))),
     quiet: false,
-    version: '1.0.0',
+    version: appVersion(),
+    dbDriver: drv === 'node' || drv === 'sqljs' ? drv : 'auto',
     ...overrides
   };
 }

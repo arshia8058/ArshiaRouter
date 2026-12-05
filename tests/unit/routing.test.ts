@@ -9,8 +9,8 @@ import { CircuitBreakers } from '../../server/src/router/circuit.js';
 import { HealthTracker } from '../../server/src/router/health.js';
 import { SlidingWindowLimiter } from '../../server/src/security/ratelimit.js';
 
-function setup() {
-  const db = openDatabase(':memory:');
+async function setup() {
+  const db = await openDatabase(":memory:");
   const store = new Store(db, new SecretBox(crypto.randomBytes(32)));
   const a = store.createProvider({ name: 'a', adapter: 'openai-compatible', baseUrl: 'https://a.example/v1', priority: 2, weight: 1 });
   const b = store.createProvider({ name: 'b', adapter: 'openai-compatible', baseUrl: 'https://b.example/v1', priority: 1, weight: 1 });
@@ -47,9 +47,9 @@ function deps(store: Store, over: Partial<PlanDeps> = {}): PlanDeps {
 const F = { endpoint: 'chat' as const, stream: false, tools: false, vision: false };
 
 describe('resolver', () => {
-  let s: ReturnType<typeof setup>;
-  beforeEach(() => {
-    s = setup();
+  let s: Awaited<ReturnType<typeof setup>>;
+  beforeEach(async () => {
+    s = await setup();
   });
 
   it('bare model resolves across all providers serving it', () => {
@@ -94,9 +94,9 @@ describe('resolver', () => {
 });
 
 describe('planner strategies', () => {
-  let s: ReturnType<typeof setup>;
-  beforeEach(() => {
-    s = setup();
+  let s: Awaited<ReturnType<typeof setup>>;
+  beforeEach(async () => {
+    s = await setup();
   });
   const step = (st: Store, model = 'm1') => resolveModel(model, st.snapshot(), { modelFallback: false }).steps[0];
 

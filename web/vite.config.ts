@@ -7,7 +7,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root,
-  base: '/',
+  base: './', // relative asset urls so the panel works at any mount point (BASE_PATH)
   plugins: [react()],
   css: { postcss: path.join(root, 'postcss.config.cjs') },
   build: {

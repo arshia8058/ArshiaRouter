@@ -4,6 +4,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Mount point of the app (e.g. "/router" when served under a sub-URL, "" at the domain root).
+ * The server injects it into index.html as <meta name="arshia-base">.
+ */
+export const BASE: string = (() => {
+  const meta = typeof document !== 'undefined' ? document.querySelector('meta[name="arshia-base"]')?.getAttribute('content') : null;
+  return (meta ?? '/').replace(/\/+$/, '');
+})();
+
+/** Prefix an absolute app path ("/api/...") with the mount point. */
+export const withBase = (url: string) => (url.startsWith('/') ? BASE + url : url);
+
 type Listener = () => void;
 const unauthorizedListeners = new Set<Listener>();
 export function onUnauthorized(fn: Listener) {
@@ -17,7 +29,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown, 
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetch(withBase(url), {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,

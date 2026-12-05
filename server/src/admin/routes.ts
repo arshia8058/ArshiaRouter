@@ -674,6 +674,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         uptimeSec: Math.round(process.uptime()),
         memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
         dataDir: ctx.config.dataDir,
+        dbDriver: ctx.db.driver === 'node' ? 'node:sqlite' : 'sql.js (WASM)',
+        basePath: ctx.config.basePath || '/',
         dbSize,
         schemaVersion: schemaVersion(),
         encryptionKeySource: ctx.keySource,

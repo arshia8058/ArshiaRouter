@@ -5,19 +5,20 @@ import { SESSION_COOKIE, checkCsrf, parseBody, requireSession, HttpError } from 
 
 const usernameSchema = z.string().trim().min(3).max(40).regex(/^[A-Za-z0-9._@-]+$/, 'فقط حروف انگلیسی، عدد و . _ @ -');
 
-function setSessionCookie(req: FastifyRequest, reply: FastifyReply, token: string, expiresAt: number) {
+function setSessionCookie(req: FastifyRequest, reply: FastifyReply, token: string, expiresAt: number, cookiePath: string) {
   const secure = req.protocol === 'https';
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'strict',
     secure,
-    path: '/',
+    path: cookiePath,
     expires: new Date(expiresAt)
   });
 }
 
 export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
   const { auth, loginGuard, logs } = ctx;
+  const cookiePath = ctx.config.basePath ? `${ctx.config.basePath}/` : '/';
 
   app.get('/api/auth/status', async (req) => {
     const session = auth.validateSession(req.cookies?.[SESSION_COOKIE]);
@@ -47,7 +48,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
     }
     loginGuard.success(ipKey);
     const s = auth.createSession(r.admin.id, req.ip, String(req.headers['user-agent'] ?? ''));
-    setSessionCookie(req, reply, s.token, s.expiresAt);
+    setSessionCookie(req, reply, s.token, s.expiresAt, cookiePath);
     logs.event('info', 'auth', `Initial setup completed; admin "${r.admin.username}" created`, { ip: req.ip });
     return { ok: true, username: r.admin.username };
   });
@@ -72,7 +73,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
     loginGuard.success(ipKey);
     loginGuard.success(userKey);
     const s = auth.createSession(admin.id, req.ip, String(req.headers['user-agent'] ?? ''));
-    setSessionCookie(req, reply, s.token, s.expiresAt);
+    setSessionCookie(req, reply, s.token, s.expiresAt, cookiePath);
     logs.event('info', 'auth', `Admin "${admin.username}" logged in`, { ip: req.ip });
     return { ok: true, username: admin.username };
   });
@@ -82,7 +83,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
 
     scope.post('/api/auth/logout', async (req, reply) => {
       auth.destroySession(req.session!.idHash);
-      reply.clearCookie(SESSION_COOKIE, { path: '/' });
+      reply.clearCookie(SESSION_COOKIE, { path: cookiePath });
       return { ok: true };
     });
 
