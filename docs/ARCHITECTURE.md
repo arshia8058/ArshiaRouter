@@ -1,0 +1,237 @@
+# معماری ArshiaRouter
+
+این سند حاصل «مرحلهٔ اول: بررسی» و «مرحلهٔ دوم: طراحی معماری» است. هدف آن ثبت یافته‌های بررسی سه مرجع، مقایسهٔ آن‌ها، و معماری نهایی انتخاب‌شده برای ArshiaRouter است.
+
+> هیچ کدی از مراجع کپی نشده است. همهٔ کد ArshiaRouter از ابتدا نوشته شده و فقط از الگوها و ایده‌ها الهام گرفته است. هر سه مرجع مجوز MIT دارند (جزئیات در بخش «مجوزها»).
+
+---
+
+## ۱. بررسی مراجع
+
+### ۱.۱ Amyrax Panel (مرجع Base و ساختار)
+
+- مخزن: `AmyraxVPN-Main/Amyrax-Panel` — مجوز **MIT** — نسخهٔ بررسی‌شده 1.12.1
+- ماهیت: پنل مدیریت VPN/کانفیگ. **هیچ‌کدام از قابلیت‌های VPN، پروتکل، سرور، کانفیگ یا اشتراک آن منتقل نشده است.**
+
+یافته‌های ساختاری قابل‌استفاده:
+
+| حوزه | آنچه در Amyrax دیده شد | آنچه در ArshiaRouter برداشته شد |
+|---|---|---|
+| ساختار پروژه | یک سرور Node.js (Express) با ماژول‌های جدا در `scripts/*.cjs` و فرانت‌اند استاتیک در `assets/` | جداسازی کامل `server/` (بک‌اند)، `web/` (پنل) و `server/src/router` (موتور مسیریابی) با TypeScript |
+| اجرا | `npm install` و `node index.js`، خواندن `PORT`/`SERVER_PORT`، بدون نیاز به Docker | `npm install && npm run build && npm start`، خواندن `PORT`، بدون Docker |
+| داده | پوشهٔ دادهٔ ماندگار قابل‌تنظیم با متغیر محیطی (`AMYRAX_DATA_DIR`) | پوشهٔ `data/` قابل‌تنظیم با `DATA_DIR` (SQLite + فایل کلید رمزنگاری) |
+| راه‌اندازی اولیه | ساخت رمز در اولین ورود، `SETUP_KEY` برای امن‌کردن اولین راه‌اندازی، `PANEL_PASSWORD` از محیط | ساخت حساب مدیر در اولین اجرا با «توکن راه‌اندازی» یک‌بارمصرف که در کنسول چاپ می‌شود؛ یا `ADMIN_USERNAME/ADMIN_PASSWORD` از محیط |
+| احراز هویت | Session کوکی، hash رمز با scrypt، شمارش تلاش ناموفق، middlewareهای `sessionOnly` و `sameOrigin` برای درخواست‌های تغییردهنده | Session کوکی httpOnly/sameSite=strict، scrypt، قفل brute-force، بررسی Origin و هدر اختصاصی برای درخواست‌های تغییردهنده |
+| ارتباط پنل ↔ بک‌اند | API JSON زیر مسیر پنل (`/panel/api/...`)، `fetch` با `credentials: same-origin` و `cache: no-store`، Polling دوره‌ای فقط وقتی صفحه دیده می‌شود | API JSON زیر `/api/admin/*`، کلاینت `fetch` واحد با مدیریت خطا، Polling فقط برای صفحهٔ فعال و تب قابل‌مشاهده |
+| Navigation | Sidebar ثابت دسکتاپ + Drawer موبایل با دکمهٔ همبرگری و Scrim + نوار پایین موبایل؛ مسیریابی hash (`#/home`) | همان الگو: Sidebar (سمت راست در RTL)، Drawer و نوار پایین موبایل، مسیریابی hash |
+| ساختار صفحه | سرتیتر هر صفحه: eyebrow انگلیسی کوچک + عنوان h1 فارسی + توضیح؛ کارت‌های `panel` با `card-heading` (عنوان + chip) | همان الگوی سرتیتر و کارت |
+| Dashboard | کارت‌های خلاصه، نمودار SVG سبک، حلقهٔ منابع، کارت وضعیت سلامت | کارت‌های آماری Router، نمودار SVG بدون کتابخانهٔ سنگین، کارت سلامت Router |
+| جداول | نوار ابزار با جست‌وجو + Selectهای فیلتر | نوار ابزار جست‌وجو/فیلتر برای همهٔ جداول |
+| Modal | `dialog` برای ساخت/ویرایش، تأیید عملیات خطرناک با متن توضیحی | Modal استاندارد + ConfirmDialog با توضیح پیامد |
+| پشتیبان | خروجی JSON، پیش‌نمایش قبل از بازیابی، ادغام بدون بازنویسی خودکار | Backup JSON، پیش‌نمایش، حالت ادغام یا جایگزینی |
+| UX | فونت وزیر، تم تیره پیش‌فرض با تم دوم، حفظ نمایش دادهٔ قبلی هنگام اختلال شبکه | فونت وزیرمتن (بستهٔ `@fontsource`)، تم تیره/روشن، حفظ دادهٔ قبلی هنگام خطای شبکه |
+
+نکات منفی که تکرار نشد: فایل یک‌تکهٔ ۶۰۰۰+ خطی `index.js`، رشته‌های بزرگ embed‌شده در کد، و ذخیرهٔ داده در فایل‌های JSON متعدد. ArshiaRouter از ماژول‌های کوچک، TypeScript و SQLite استفاده می‌کند.
+
+### ۱.۲ 9Router (مرجع عملکردی)
+
+- مخزن: `decolua/9router` — مجوز **MIT** — JavaScript، Next.js
+- ساختار: `src/` (اپ Next.js و داشبورد) + `open-sse/` (موتور مستقل مسیریابی/ترجمه) + `cli/`
+- جریان درخواست: route `/v1/*` → handler چت (combo expansion و حلقهٔ انتخاب اکانت) → `chatCore` (تشخیص فرمت، ترجمه، dispatch به executor، retry) → executorهای هر Provider (`default` برای OpenAI-compatible) → translator → SSE.
+- Fallback: «combo» = لیست مرتب مدل‌ها؛ برای هر مدل، اکانت‌ها یکی‌یکی امتحان می‌شوند؛ خطاهای قابل fallback باعث cooldown اکانت و رفتن به اکانت/مدل بعدی می‌شوند.
+- ترجمه با فرمت OpenAI به‌عنوان فرمت میانی (pivot).
+- پایداری: درایور SQLite با زنجیرهٔ fallback، استخراج IP از سوکت و عدم اعتماد به `X-Forwarded-For` مگر از proxy محلی.
+- ایده‌های برداشته‌شده: جداسازی موتور مسیریابی از اپ، Adapter پیش‌فرض OpenAI-compatible، fallback دو‌سطحی (کلید → مدل)، cooldown کلید روی خطاهای rate-limit/auth، فرمت میانی OpenAI.
+
+### ۱.۳ OmniRoute (مرجع عملکردی)
+
+- مخزن: `OmniRoute/OmniRoute` (منتقل‌شده به `cheaper-inference/OmniRoute`) — مجوز **MIT** — TypeScript، Next.js
+- ساختار مشابه 9Router (`src/` + `open-sse/`) با سرویس‌های زیاد: `connectionCircuitBreaker`، `routingStrategies` (priority، round-robin، latency-aware، cooldown)، `rateLimitManager`، `providerCooldownTracker`، `upstreamRetryAfter`.
+- سیاست Failover: طبقه‌بندی خطا قبل از تصمیم retry؛ timeout/شبکه/429/5xx گذرا هستند؛ quota تمام‌شده (402 یا 429 quota) روی همان Provider retry نمی‌شود ولی به Provider دیگر می‌رود؛ خطاهای auth/invalid request کورکورانه retry نمی‌شوند؛ بعد از اولین بایت stream هیچ failover انجام نمی‌شود؛ مدل با پیشوند `provider/model` به Provider دیگر منتقل نمی‌شود.
+- Circuit breaker با حالت‌های `closed / open / half_open` و probe محدود؛ breaker برای هر اکانت جدا (یک اکانت خراب کل Provider را نمی‌بندد) ولی خطای شبکه روی سطح Provider.
+- Route preview: پیش‌نمایش قطعی ترتیب کاندیداها بدون ارسال درخواست.
+- ایده‌های برداشته‌شده: طبقه‌بندی خطا، breaker به‌ازای هر کلید، احترام به `Retry-After`، route preview، قانون «بدون failover بعد از اولین بایت».
+
+### ۱.۴ مقایسه
+
+| معیار | Amyrax | 9Router | OmniRoute | ArshiaRouter |
+|---|---|---|---|---|
+| زبان | JS | JS | TS | TS |
+| بک‌اند | Express | Next.js | Next.js | Fastify (سبک، سریع) |
+| فرانت | Vanilla JS | React/Next | React/Next | React + Vite + Tailwind (بیلد استاتیک) |
+| داده | فایل JSON | SQLite | SQLite | SQLite (better-sqlite3, WAL) |
+| تعداد Provider | — | ۴۰+ (OAuth و API) | ۳۰۰+ | OpenAI-compatible + Anthropic + پریست‌ها؛ Adapter قابل‌افزودن |
+| Fallback | — | combo + account | combo + provider + breaker | alias chain + model fallback + key fallback + breaker |
+| مصرف منابع | کم | متوسط/زیاد (Next) | زیاد | کم (بدون SSR، بدون Next) |
+| UI فارسی RTL | ✓ | ✗ (i18n) | ✗ (i18n) | ✓ |
+
+جمع‌بندی: 9Router و OmniRoute بسیار گسترده‌اند (OAuth، صدها Provider، MITM، ابزارهای CLI) ولی سنگین‌اند. ArshiaRouter روی هستهٔ واقعی یک Router (مسیریابی، failover، کلیدها، آمار، امنیت) با مصرف منابع کم تمرکز دارد و ساختار پنل و تجربهٔ کاربری را از Amyrax می‌گیرد.
+
+---
+
+## ۲. معماری انتخاب‌شده
+
+```
+Client (OpenAI SDK, ...)            Admin (Browser)
+        │  Bearer ar-...                  │ cookie session
+        ▼                                 ▼
+┌──────────────────── Fastify server ─────────────────────┐
+│ gateway/ (/v1/*)          admin/ (/api/*)   static (web)│
+│   auth api-key, limits      auth, CRUD, analytics       │
+│        │                                                │
+│        ▼                                                │
+│ router/ (Router Engine) ── resolve → plan → execute     │
+│   resolver  strategies  circuit  ratelimit  errors      │
+│        │                                                │
+│        ▼                                                │
+│ adapters/ (openai-compatible, anthropic, …)             │
+│        │  undici Agent (keep-alive, SSRF-safe lookup)   │
+└────────┼────────────────────────────────────────────────┘
+         ▼
+   Upstream providers
+```
+
+سه لایه کاملاً جدا هستند:
+
+1. **Backend** (`server/src/admin`, `server/src/db`, `server/src/services`): API مدیریت، دیتابیس، امنیت.
+2. **Router Engine** (`server/src/router`): مستقل از Fastify؛ ورودی آن یک درخواست نرمال‌شده و خروجی آن یک پاسخ/stream است. با تست واحد بدون سرور HTTP قابل‌آزمایش است.
+3. **Frontend** (`web/`): بیلد استاتیک Vite که فقط از طریق API JSON با بک‌اند حرف می‌زند.
+
+### ۲.۱ ساختار پوشه‌ها
+
+```
+ArshiaRouter/
+├── package.json            اسکریپت‌های build/start/test
+├── tsconfig.json           تنظیم TypeScript سرور
+├── server/src/
+│   ├── index.ts            نقطهٔ ورود: config، db، listen، graceful shutdown
+│   ├── app.ts              ساخت اپ Fastify (برای تست هم استفاده می‌شود)
+│   ├── config.ts           متغیرهای محیطی
+│   ├── db/                 اتصال SQLite، migrations، repositoryها
+│   ├── security/           رمزنگاری AES-GCM، hash رمز، SSRF، rate limiter، session
+│   ├── adapters/           Adapterهای Provider + رجیستری
+│   ├── router/             موتور مسیریابی: resolver، planner، circuit، errors، executor
+│   ├── gateway/            Endpointهای /v1
+│   ├── admin/              Endpointهای /api (auth و مدیریت)
+│   └── services/           logging دسته‌ای، analytics، health checker، backup، settings
+├── web/                    پنل React + Tailwind (Vite)
+│   └── src/{api,components,pages,lib}
+├── tests/{unit,integration,helpers}
+└── docs/ARCHITECTURE.md
+```
+
+### ۲.۲ طراحی دیتابیس (SQLite، حالت WAL)
+
+| جدول | ستون‌های اصلی | توضیح |
+|---|---|---|
+| `admins` | id, username, password_hash, created_at | hash با scrypt (N=16384, r=8, p=1) و salt تصادفی |
+| `sessions` | id_hash, admin_id, created_at, expires_at, last_seen_at, ip, user_agent | فقط hash توکن ذخیره می‌شود |
+| `settings` | key, value(JSON) | تنظیمات Router و عمومی |
+| `providers` | id, name (یکتا)، adapter, base_url, enabled, priority, weight, rpm_limit, timeout_ms, headers(JSON رمزنگاری‌شده), options(JSON) | |
+| `provider_keys` | id, provider_id, label, key_enc, key_hint, enabled, priority, weight, rpm_limit, last_error, last_error_at, last_used_at, cooldown_until, success_count, failure_count | کلید با AES-256-GCM رمز می‌شود؛ فقط ۴ کاراکتر آخر نمایش داده می‌شود |
+| `models` | id, provider_id, upstream_id, display_name, category, enabled, priority, weight, caps(JSON: vision/tools/streaming/json/embeddings/…)، price_input, price_output (دلار به ازای ۱M توکن)، context_length, fallback_model, source(auto/manual) | یکتا روی (provider_id, upstream_id) |
+| `aliases` | id, name (یکتا)، targets(JSON آرایهٔ مرتب)، strategy (اختیاری)، enabled, description | مثل `gpt-6 → provider-a/model-x` یا زنجیرهٔ چندمرحله‌ای |
+| `api_keys` | id, name, prefix, key_hash (SHA-256)، status, created_at, expires_at, rpm_limit, daily_request_limit, token_limit, allowed_models(JSON)، requests_total, tokens_total, cost_total, last_used_at | کلید فقط هنگام ساخت نمایش داده می‌شود |
+| `request_logs` | ts, api_key_id, endpoint, requested_model, resolved_model, provider_id, provider_key_id, status_code, success, stream, prompt_tokens, completion_tokens, latency_ms, ttfb_ms, retries, fallbacks, cost, error, client_ip | فقط متادیتا؛ **محتوای درخواست ذخیره نمی‌شود** |
+| `events` | ts, level, category, message, meta(JSON) | لاگ رخدادهای سیستم |
+
+ایندکس روی `request_logs(ts)`، `request_logs(provider_id, ts)`، `request_logs(api_key_id, ts)` و `events(ts)`. نوشتن لاگ‌ها در صف حافظه جمع می‌شود و هر ۱ ثانیه (یا هر ۲۰۰ مورد) در یک تراکنش درج می‌شود. پاک‌سازی خودکار بر اساس «مدت نگهداری لاگ».
+
+### ۲.۳ Provider Adapter
+
+```ts
+interface ProviderAdapter {
+  id: string; label: string; description: string;
+  defaultBaseUrl?: string;
+  capabilities: { chat; embeddings; images; speech; transcription; responses; listModels };
+  listModels(ctx): Promise<RemoteModel[]>;
+  chat(ctx, body, { stream, signal }): Promise<UpstreamResult>;   // پاسخ نرمال‌شده یا stream
+  passthrough?(ctx, endpoint, body, signal): Promise<UpstreamResult>; // embeddings, images, audio, responses
+}
+```
+
+- `openai-compatible`: ارسال مستقیم بدنه، stream بدون بافر (chunkها همان‌طور که می‌رسند به کلاینت نوشته می‌شوند و فقط برای استخراج `usage` اسکن سبک می‌شوند).
+- `anthropic`: نمونهٔ Adapter اختصاصی؛ تبدیل `chat.completions` ↔ `messages` شامل tools و تبدیل stream رویدادهای Anthropic به chunkهای OpenAI.
+- پریست‌ها (OpenAI، OpenRouter، Groq، DeepSeek، Together، Mistral، Gemini OpenAI-compat، Ollama محلی) فقط Base URL پیش‌فرض‌اند و از Adapter `openai-compatible` استفاده می‌کنند.
+- افزودن Adapter جدید: یک فایل در `server/src/adapters/` + ثبت در `registry.ts`.
+
+### ۲.۴ Router Engine
+
+مراحل هر درخواست:
+
+1. **Resolve**: نام مدل درخواستی →
+   - اگر Alias فعال باشد: اهداف مرتب آن (هر هدف `provider/model` یا نام مدل).
+   - اگر `provider/model` باشد: فقط همان Provider (به Provider دیگر منتقل نمی‌شود، ولی بین کلیدهای آن failover دارد).
+   - در غیر این صورت: همهٔ مدل‌های فعال با همان شناسه در همهٔ Providerها (پشتیبانی از نام یکسان).
+   - سپس زنجیرهٔ `fallback_model` هر مدل (با جلوگیری از حلقه و حداکثر عمق).
+2. **Plan**: هر «مرحله» (step) لیستی از کاندیدها `(provider, model, key)` است. فیلترها: Provider/مدل/کلید غیرفعال، breaker باز، cooldown ناشی از 429، سقف RPM محلی، عدم تطابق قابلیت (tools، vision، streaming)، مجوز مدل در API Key. مرتب‌سازی بر اساس استراتژی:
+   `priority` | `round_robin` | `weighted` | `least_latency` (EWMA) | `cost` (قیمت تخمینی) | `health` (امتیاز ترکیبی نرخ خطا و تأخیر).
+3. **Execute**: تلاش کاندیدها به ترتیب. برای هر کاندیدا تا `maxRetriesPerCandidate` تلاش روی خطای گذرا با backoff نمایی + jitter. سقف کل تلاش‌ها `maxAttempts`.
+
+طبقه‌بندی خطا (`router/errors.ts`):
+
+| نوع | نمونه | رفتار |
+|---|---|---|
+| `transient` | timeout، ECONNRESET، 500/502/503/504/529 | retry روی همان کاندیدا، سپس کاندیدای بعدی؛ ثبت شکست در breaker |
+| `rate_limit` | 429 | cooldown کلید (Retry-After یا مقدار پیش‌فرض)، رفتن به کاندیدای بعدی |
+| `quota` | 402، 429 با پیام quota/insufficient | cooldown طولانی کلید، رفتن به بعدی |
+| `auth` | 401، 403 | کلید علامت خطا می‌خورد و breaker آن باز می‌شود؛ رفتن به کلید بعدی |
+| `model_unavailable` | 404 | رفتن به کاندیدای بعدی بدون باز کردن breaker |
+| `client` | 400، 413، 422 | بدون retry؛ خطا مستقیم به کلاینت |
+
+Circuit breaker به ازای هر کلید Provider: پس از `failureThreshold` شکست متوالی باز می‌شود، پس از `openDurationMs` به half-open می‌رود و حداکثر `halfOpenMaxProbes` درخواست آزمایشی می‌گیرد؛ موفقیت → بسته، شکست → باز (با دو برابر شدن مدت تا سقف). Health checker دوره‌ای (قابل تنظیم) با فراخوانی `listModels` بازیابی خودکار را سرعت می‌دهد.
+
+قانون Stream: failover فقط تا قبل از ارسال اولین بایت به کلاینت مجاز است. بعد از آن خطا به صورت یک رویداد SSE خطا و پایان stream گزارش می‌شود.
+
+Timeoutها: `connectTimeoutMs`، `requestTimeoutMs` (تا دریافت هدر پاسخ)، `streamIdleTimeoutMs` (فاصلهٔ بین chunkها). قطع اتصال کلاینت باعث abort درخواست upstream می‌شود.
+
+### ۲.۵ API Gateway
+
+- `POST /v1/chat/completions` (stream و غیر stream)
+- `POST /v1/completions`، `POST /v1/embeddings`، `POST /v1/responses`، `POST /v1/images/generations`، `POST /v1/audio/speech`، `POST /v1/audio/transcriptions` (multipart، عبور خام) — برای Adapterهایی که پشتیبانی می‌کنند.
+- `GET /v1/models`، `GET /v1/models/:id`، `GET /v1/health`
+- احراز هویت: `Authorization: Bearer ar-...` یا `x-api-key`.
+- خطاها در فرمت استاندارد OpenAI: `{ "error": { "message", "type", "code" } }`.
+- هدرهای پاسخ: `x-arshiarouter-provider`، `x-arshiarouter-model`، `x-arshiarouter-attempts`. کلید upstream هرگز در پاسخ یا لاگ نمی‌آید.
+
+### ۲.۶ ساختار پنل
+
+- مسیریابی hash: `#/dashboard`، `#/providers`، `#/models`، `#/router`، `#/keys`، `#/requests`، `#/analytics`، `#/logs`، `#/settings`.
+- Layout: Sidebar دسکتاپ (راست)، Topbar با وضعیت اتصال و تغییر تم، Drawer و نوار پایین موبایل.
+- کامپوننت‌ها: `Card`، `StatCard`، `Button`، `Modal`، `ConfirmDialog`، `DataTable` (جست‌وجو/فیلتر/صفحه‌بندی)، `Badge`، `Toggle`، `Field`، `Toast`، `AreaChart`/`BarChart` (SVG خالص).
+- هر عملیات پنل به یک Endpoint واقعی متصل است؛ UI نمایشی بدون عملکرد وجود ندارد.
+
+### ۲.۷ امنیت
+
+- رمز مدیر: scrypt + salt، مقایسهٔ زمان‌ثابت.
+- اولین راه‌اندازی: توکن یک‌بارمصرف در کنسول/فایل `data/setup-token.txt`، یا متغیرهای محیطی.
+- Session: توکن ۳۲ بایتی تصادفی، کوکی `httpOnly`، `sameSite=strict`، `secure` روی HTTPS، انقضای قابل‌تنظیم، ذخیرهٔ hash.
+- CSRF: درخواست‌های تغییردهندهٔ `/api` باید هدر `x-arshia-csrf: 1` داشته باشند و Origin (در صورت وجود) با Host یکسان باشد.
+- Brute force: قفل تصاعدی بر اساس IP و نام کاربری.
+- Rate limit: محدودیت عمومی API مدیریت به ازای IP؛ RPM و سقف روزانه/توکن به ازای API Key.
+- اعتبارسنجی ورودی با zod؛ همهٔ کوئری‌ها پارامتری (better-sqlite3 prepared statements).
+- SSRF: فقط http/https؛ بررسی IP مقصد در زمان اتصال (lookup سفارشی undici، مقاوم در برابر DNS rebinding)؛ دسترسی به آدرس‌های خصوصی/loopback فقط با تنظیم صریح «اجازهٔ آدرس محلی».
+- رمزنگاری: AES-256-GCM با کلید اصلی از `ARSHIA_SECRET_KEY` یا فایل `data/secret.key` (ساخته‌شده با مجوز 600).
+- CORS: پیش‌فرض بسته؛ فقط originهای مجاز در تنظیمات برای `/v1`.
+- هدرهای امنیتی: CSP، `X-Content-Type-Options`، `X-Frame-Options: DENY`، `Referrer-Policy`.
+
+### ۲.۸ پایداری
+
+- undici `Agent` با keep-alive و pool مشترک.
+- stream بدون بافر و با backpressure.
+- Graceful shutdown: توقف پذیرش، انتظار برای درخواست‌های جاری (با سقف زمانی)، flush لاگ‌ها، بستن دیتابیس.
+- `process.on('unhandledRejection')` با ثبت رخداد.
+- پاک‌سازی دوره‌ای ساختارهای حافظه (پنجره‌های rate limit، sessionهای منقضی).
+- Backup/Restore JSON (کلیدهای Provider فقط با passphrase در فایل قرار می‌گیرند و با آن دوباره رمز می‌شوند).
+
+---
+
+## ۳. مجوزها
+
+| پروژه | مجوز | استفاده |
+|---|---|---|
+| Amyrax Panel | MIT © 2026 AmyraxVPN-Main | فقط الهام ساختاری (layout، navigation، الگوی setup/session). کدی کپی نشده. |
+| 9Router | MIT © 2024-2026 decolua and contributors | الهام از جداسازی موتور، fallback کلید/مدل. کدی کپی نشده. |
+| OmniRoute | MIT © 2026 Cheaper Inference | الهام از طبقه‌بندی خطا، breaker به ازای کلید، route preview. کدی کپی نشده. |
+
+قدردانی از این پروژه‌ها در `README.md` آمده است.
