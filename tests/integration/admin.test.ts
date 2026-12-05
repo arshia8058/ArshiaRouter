@@ -249,6 +249,23 @@ describe('provider management and analytics', () => {
     expect(bulk.json.affected).toBe(1);
   });
 
+  it('test-draft for an existing provider uses its stored key when apiKey is omitted', async () => {
+    const auth = await startMockUpstream('S');
+    let pid = 0;
+    try {
+      auth.modes.set('default', 'fail401');
+      auth.modes.set('stored-secret', 'ok');
+      pid = await addProvider(t, 'stored-key', `${auth.url}/v1`, ['stored-secret']);
+      const r = await t.admin('POST', '/api/admin/providers/test-draft', { adapter: 'openai-compatible', baseUrl: `${auth.url}/v1`, providerId: pid });
+      expect(r.status).toBe(200);
+      expect(r.json.ok).toBe(true);
+      expect(auth.requests.at(-1)?.key).toBe('stored-secret');
+    } finally {
+      if (pid) await t.admin('DELETE', `/api/admin/providers/${pid}`);
+      await auth.close();
+    }
+  });
+
   it('reports analytics, overview, events and system info', async () => {
     const key = (await createKey(t)).secret;
     await chat(t, key, { model: 'gpt-mock' });

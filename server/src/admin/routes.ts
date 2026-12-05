@@ -397,7 +397,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         id: 0, name: 'draft', adapter: body.adapter, baseUrl, enabled: true, priority: 0, weight: 1, rpmLimit: 0, timeoutMs: 0,
         headers: mergeHeaders(body.headers ?? {}, existing?.headers ?? {}), options: checkOptions(body.adapter, body.options), createdAt: 0, updatedAt: 0
       };
-      const r = await healthChecker.probe(draft, null, body.apiKey ?? '');
+      const r = await healthChecker.probe(draft, null, apiKey);
       return { ok: r.ok, status: r.status, latencyMs: r.latencyMs, error: r.error, modelCount: r.models.length, models: r.models.slice(0, 50).map((m) => m.id) };
     });
 
