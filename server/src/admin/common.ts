@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { ZodTypeAny, z } from 'zod';
+import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import type { SessionInfo } from '../services/auth.js';
 import { originFromRequest } from '../services/publicurl.js';
@@ -19,7 +19,7 @@ export class HttpError extends Error {
   }
 }
 
-export function parseBody<S extends ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+export function parseBody<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
   const r = schema.safeParse(data ?? {});
   if (!r.success) {
     const msg = r.error.issues
@@ -29,6 +29,19 @@ export function parseBody<S extends ZodTypeAny>(schema: S, data: unknown): z.out
     throw new HttpError(400, `ورودی نامعتبر — ${msg}`);
   }
   return r.data;
+}
+
+/**
+ * PATCH-style partial of an object schema: every field optional and NO defaults applied.
+ * (zod 4's `.partial()` still fills `.default()` values for missing keys, which would reset
+ * every setting the request did not mention.)
+ */
+export function patchOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const [k, v] of Object.entries(schema.shape) as Array<[string, z.ZodType]>) {
+    shape[k] = (v instanceof z.ZodDefault ? (v.unwrap() as z.ZodType) : v).optional();
+  }
+  return z.object(shape) as unknown as z.ZodObject<{ [K in keyof T]: z.ZodOptional<T[K] extends z.ZodDefault<infer I> ? I : T[K]> }>;
 }
 
 export function idParam(req: FastifyRequest): number {

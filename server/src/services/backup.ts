@@ -23,7 +23,7 @@ const backupSchema = z.object({
       weight: z.number(),
       rpmLimit: z.number(),
       timeoutMs: z.number(),
-      options: z.record(z.any()).default({}),
+      options: z.record(z.string(), z.any()).default({}),
       headersEnc: z.string().nullable().optional(),
       keys: z.array(
         z.object({
@@ -37,7 +37,7 @@ const backupSchema = z.object({
           createdAt: z.number()
         })
       ),
-      models: z.array(z.record(z.any()))
+      models: z.array(z.record(z.string(), z.any()))
     })
   ),
   aliases: z.array(z.object({ name: z.string(), targets: z.array(z.string()), strategy: z.string().nullable(), enabled: z.boolean(), description: z.string().nullable() })),

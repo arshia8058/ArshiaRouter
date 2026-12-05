@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import { z } from 'zod';
 import type { AppContext } from '../context.js';
-import { HttpError, idParam, parseBody, requireSession } from './common.js';
+import { HttpError, idParam, parseBody, patchOf, requireSession } from './common.js';
 import { getAdapter, listAdapters, PRESETS } from '../adapters/registry.js';
 import { isSecretHeader, maskValue, MASK_PREFIX, validatePath } from '../adapters/common.js';
 import { validateCustomConfig, PLACEHOLDERS, DEFAULT_TEMPLATE } from '../adapters/customHttp.js';
@@ -27,7 +27,7 @@ const providerName = z
   .refine((n) => !n.includes('/'), 'نام نباید شامل / باشد (شناسهٔ مدل‌ها به شکل provider/model است)')
   .refine((n) => !/[\u0000-\u001f\u007f]/.test(n), 'نام شامل کاراکتر کنترلی است');
 const headerRecord = z
-  .record(z.string().max(4000))
+  .record(z.string(), z.string().max(4000))
   .refine((h) => Object.keys(h).length <= 30, 'حداکثر ۳۰ هدر')
   .refine((h) => Object.keys(h).every((k) => /^[A-Za-z0-9-]{1,100}$/.test(k)), 'نام هدر نامعتبر است');
 
@@ -80,7 +80,7 @@ const optionsSchema = z.object({
   authQueryParam: z.string().trim().max(100).regex(/^[A-Za-z0-9_.-]*$/, 'نام پارامتر نامعتبر است').optional(),
   paths: z.object({ chat: pathStr, models: pathStr, embeddings: pathStr }).optional(),
   extraBody: z
-    .record(z.any())
+    .record(z.string(), z.any())
     .refine((o) => JSON.stringify(o).length <= 20_000, 'پارامترهای اضافه بیش از حد بزرگ است')
     .optional(),
   defaultModel: z.string().trim().max(300).optional(),
@@ -774,7 +774,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     scope.get('/api/admin/router/settings', async () => settings.router);
 
     scope.put('/api/admin/router/settings', async (req) => {
-      const body = parseBody(routerSettingsSchema.partial(), req.body);
+      const body = parseBody(patchOf(routerSettingsSchema), req.body);
       const next = settings.updateRouter(body);
       logs.event('info', 'admin', 'Router settings updated', body as Record<string, unknown>);
       return next;
@@ -962,7 +962,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     scope.get('/api/admin/settings', async () => settings.general);
 
     scope.put('/api/admin/settings', async (req) => {
-      const body = parseBody(generalSettingsSchema.partial(), req.body);
+      const body = parseBody(patchOf(generalSettingsSchema), req.body);
       if (body.corsOrigins) {
         for (const o of body.corsOrigins) {
           if (o !== '*' && !/^https?:\/\/[^/\s]+$/.test(o)) throw new HttpError(400, `Origin نامعتبر: ${o}`);
