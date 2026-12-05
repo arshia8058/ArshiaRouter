@@ -336,3 +336,12 @@ Hermes ابتدا `{base}/models` را می‌خواند و `/chat/completions` 
 ### ۶.۴ پنل موبایل
 `Modal` (`web/src/components/ui.tsx`): `onClose` از طریق ref (Effect باز شدن فقط یک بار در هر باز شدن اجرا می‌شود؛ پیش‌تر Poll دوره‌ای صفحه با onClose جدید Effect را دوباره اجرا و فوکوس را به دکمهٔ بستن منتقل می‌کرد ← بسته شدن کیبورد)، عدم دزدیدن فوکوسی که داخل دیالوگ است، فوکوس روی خود دیالوگ در دستگاه‌های لمسی، اندازه بر اساس `visualViewport`، بدنهٔ اسکرول‌شونده و Footer چسبان با Safe-area؛ `interactive-widget=resizes-content` در `web/index.html`. تست: `tests/ui/mobile_forms.py` (Playwright، شبیه‌سازی لمسی و باز شدن کیبورد).
 
+## ۷. نسخهٔ 1.5 — سازگاری جهانی Provider (Hermes در دنیای واقعی)
+
+- **مسیریابی مدل ناشناخته** (`router/resolver.ts` مرحلهٔ ۶): شناسهٔ ثبت‌نشده با مدل مجازی (`virtual`) به همهٔ Providerهای فعال (مرتب بر اساس priority) یا یک Provider مشخص می‌رود؛ نام Combo/Alias غیرفعال رزرو است. `router/errors.ts` پاسخ 400/422/403 با مضمون «مدل ناموجود» را `model_unavailable` (قابل Failover، بدون اثر روی Circuit) طبقه‌بندی می‌کند.
+- **سیاست پارامتر** (`adapters/common.ts` → `applyParamPolicy`): پس از ادغام `extraBody`، فیلدهای OpenRouter برای میزبان‌های دیگر، `dropParams`، پارامترهای آموخته‌شده و `paramOverrides` اعمال می‌شوند. `rejectedParams` نام فیلدهای ردشده را از پیام خطا (OpenAI «Unrecognized request argument»، Pydantic `loc`، «Unknown parameter» و …) استخراج می‌کند؛ فیلدهای محافظت‌شده (`model`، `messages`، `tools`، `stream`، …) هرگز حذف نمی‌شوند.
+- **یادگیری در موتور** (`router/engine.ts`): خطای 400/422 با فیلد ردشده ← حذف و تلاش مجدد روی همان کاندید (حداکثر ۲ بار، خارج از شمارش Retry)، ذخیره در `paramMemory` (کلید providerId:model، TTL شش ساعت، حداکثر ۱۰۰۰). Retry اختصاصی Provider (`options.retry`) جایگزین مقدار سراسری می‌شود مگر Combo مقدار خودش را داشته باشد.
+- **کاتالوگ** (`gateway/routes.ts` → `modelMeta`، `db/store.ts` → `providerSlug`): متادیتای OpenRouter-style فقط برای مقادیر معلوم؛ شناسهٔ slug برای نام‌های دارای فاصله/غیر ASCII و نگاشت آن در `providerByName` (نام واقعی اولویت دارد).
+- **کشف** (`adapters/openai.ts` → `parseModelList`): پارسر واحد برای همهٔ شکل‌های رایج و متادیتای قابلیت.
+- محدودیت‌های فعلی: Endpoint ورودی `/v1/messages` (Anthropic) و Adapter بالادستی Responses API پیاده نشده‌اند (Responses فقط عبوری با مسیر قابل تنظیم)؛ نرمال‌سازی Stream (مثلاً `index` گمشده در tool_calls) انجام نمی‌شود.
+

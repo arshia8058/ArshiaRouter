@@ -480,40 +480,67 @@ node index.js --rollback --with-data     # + برگرداندن دیتابیس �
 
 ### استفاده در Hermes Agent
 
-[Hermes Agent](https://hermes-agent.nousresearch.com/docs/integrations/providers) (Nous Research) با هر Endpoint سازگار با OpenAI کار می‌کند. این راه‌اندازی با Hermes واقعی (`vgit.8d68239`) آزموده شده است: فهرست مدل‌ها و Comboها، گفتگوی چندنوبتی، Stream و حلقهٔ ابزار (اجرای ابزار `terminal` و برگرداندن نتیجه به مدل) از طریق ArshiaRouter.
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research) با هر Endpoint سازگار با OpenAI کار می‌کند. نسخهٔ 1.5.0 با **آخرین Hermes از شاخهٔ main (`vgit.990f92b`)** و مسیر واقعی کاربر — جادوگر تعاملی `hermes model` — آزموده شده است: دیدن فهرست مدل‌ها، انتخاب مدل، پیام ساده، گفتگوی چندنوبتی، Stream، فراخوانی واقعی ابزار (`terminal`)، تعویض مدل وسط گفتگو با `/model` و مدل دستی که در فهرست نیست.
 
-روش تعاملی:
+#### راه‌اندازی با جادوگر (پیشنهادی)
+
+۱. در پنل ArshiaRouter یک **کلید API** بسازید (صفحهٔ «کلیدهای API») و Providerهایتان را اضافه و «همگام‌سازی مدل‌ها» را بزنید.
+۲. اجرا کنید:
 
 ```bash
 hermes model
-# گزینهٔ "Custom endpoint (self-hosted / VLLM / etc.)" را انتخاب کنید و وارد کنید:
-#   API base URL: https://router.example.com/v1     ← آدرس ArshiaRouter؛ با /v1 یا بدون آن (هر دو کار می‌کنند)
-#   API key:      ar-xxxxxxxxxxxxxxxx               ← کلید ساخته‌شده در صفحهٔ «کلیدهای API»
-#   Model name:   MyProvider/my-model               ← هر مدلی از /v1/models، یک Combo یا Alias
 ```
 
-یا مستقیم در `~/.hermes/config.yaml`:
+۳. در فهرست Providerها گزینهٔ **Custom endpoint (enter URL manually)** را انتخاب کنید (نزدیک انتهای فهرست).
+۴. `API base URL`: آدرس ArshiaRouter با `/v1`، مثلاً `https://router.example.com/v1` (بدون `/v1` هم کار می‌کند؛ Hermes خودش امتحان می‌کند).
+۵. `API key`: کلید `ar-…` ساخته‌شده در پنل.
+۶. باید پیام `Verified endpoint via …/v1/models (N model(s) visible)` را ببینید.
+۷. `Select API compatibility mode`: فقط Enter (Auto-detect) یا ۲ (Chat Completions).
+۸. از فهرست `Available models` شماره یا نام مدل را وارد کنید. هر مدل با چند شناسه دیده می‌شود: `slug/model` (بدون فاصله، مثلاً `llms-relay/gpt-4o`)، `نام Provider/model` و شناسهٔ خام. شناسهٔ `slug/…` را انتخاب کنید.
+۹. `Context length`: اگر Provider مقدار `context_length` را منتشر کند، ArshiaRouter آن را در `/v1/models` می‌گذارد و Hermes خودکار تشخیص می‌دهد؛ وگرنه عدد واقعی مدل را وارد کنید (یا در پنل روی مدل «Context» را تنظیم کنید). مقدار پیش‌فرض Hermes ۲۵۶K است و برای مدل‌های کوچک باعث خطای «context too large» می‌شود.
+۱۰. نام نمایشی را Enter بزنید. منوی Reasoning effort را می‌توانید رد کنید (Esc).
+
+نتیجه در `~/.hermes/config.yaml`:
 
 ```yaml
 model:
-  default: "MyProvider/my-model"      # یا نام یک Combo، مثلاً "my-combo"
+  default: llms-relay/gpt-4o-mini       # یا نام یک Combo
   provider: custom
-  base_url: https://router.example.com/v1   # https://router.example.com هم کار می‌کند
-  api_key: ar-xxxxxxxxxxxxxxxx
-  # key_env: ARSHIA_API_KEY   # به‌جای api_key: نام متغیر محیطی حاوی کلید
+  base_url: https://router.example.com/v1
+  api_key: ${HERMES_CUSTOM_…_API_KEY}   # خود کلید در ~/.hermes/.env ذخیره می‌شود
+custom_providers:
+  - name: Router.example.com
+    base_url: https://router.example.com/v1
+    key_env: HERMES_CUSTOM_…_API_KEY
 ```
 
-- **Base URL با یا بدون `/v1`:** از 1.4.0 همهٔ مسیرهای API در ریشه هم پاسخ می‌دهند. پیش از آن، Hermes با Base URL بدون `/v1` خطای «returned text/html instead of a JSON model list» یا `HTTP 404` می‌گرفت.
+#### مدل دستی (که در فهرست نیست)
+
+از 1.5.0 شناسه‌ای که در هیچ Provider ثبت نشده رد نمی‌شود: بدون تغییر به Providerهای فعال به ترتیب اولویت فرستاده می‌شود و اگر یکی «مدل وجود ندارد» برگرداند (404 یا 400/422 با این مضمون) سراغ بعدی می‌رود. این رفتار در «مسیریابی ← مدل ناشناخته» قابل تغییر است: «همه»، «فقط یک Provider» یا «رد (404)». برای مشخص کردن Provider می‌توانید `نام‌Provider/شناسه` بفرستید (مثلاً `pollinations/openai`). در Hermes: `hermes -m my-model …` یا داخل گفتگو `/model my-model` (Hermes هشدار «not found in listing» می‌دهد ولی می‌پذیرد).
+
+#### پارامترهایی که Providerها رد می‌کنند
+
+Hermes به‌طور پیش‌فرض فیلدهایی مثل `reasoning_effort` و `stream_options` می‌فرستد. بسیاری از رله‌های سازگار با OpenAI (vLLM با `extra=forbid`، برخی رله‌های رایگان) به فیلد ناشناخته `400 Unrecognized request argument` یا `422 Extra inputs are not permitted` می‌دهند — همان Provider در Polydev کار می‌کند چون Polydev این فیلدها را نمی‌فرستد. ArshiaRouter از 1.5.0:
+- فیلدی را که Provider با 400/422 نام ببرد حذف و درخواست را یک بار دیگر می‌فرستد و تا ۶ ساعت برای همان Provider/مدل به خاطر می‌سپارد (فیلدهای اصلی مثل `messages` و `tools` هرگز حذف نمی‌شوند)؛
+- فیلدهای مخصوص OpenRouter (`provider`، `transforms`، `route`، `plugins`) را به سرورهای دیگر نمی‌فرستد؛
+- در فرم Provider (تب پیشرفته): «پارامترهایی که هرگز ارسال نشوند»، «پارامترهای اجباری (JSON)»، Retry اختصاصی و مسیر Responses.
+
+#### عیب‌یابی Hermes
+
+| علامت | علت | راه‌حل |
+|---|---|---|
+| `could not verify this endpoint` در جادوگر | آدرس یا کلید اشتباه، یا Proxy | `curl -H "Authorization: Bearer ar-…" https://router.example.com/v1/models` را امتحان کنید؛ روی همان سیستم `NO_PROXY=127.0.0.1,localhost` |
+| `0 model(s) visible` | مدل‌های Provider همگام نشده‌اند یا کلید API به مدل‌های خاصی محدود است | در پنل «همگام‌سازی مدل‌ها» بزنید؛ «مدل‌های مجاز» کلید را بررسی کنید |
+| `Model names cannot contain spaces` | نام Provider فاصله دارد | شناسهٔ `slug/…` (بدون فاصله) را از فهرست انتخاب کنید |
+| `model_not_found` برای مدل دستی | تنظیم «مدل ناشناخته» روی «رد» است | آن را «همه» کنید یا `provider/model` بفرستید |
+| `upstream_invalid_request: Unrecognized request argument …` | Provider فیلدی را نمی‌پذیرد که خودکار تشخیص داده نشد | نام فیلد را در «پارامترهایی که هرگز ارسال نشوند» بنویسید |
+| `conversation has grown too large` / `HTTP 413` | سقف کوچک Provider (مثلاً Pollinations رایگان: ۱۶٬۰۰۰ نویسه) در برابر ده‌ها ابزار پیش‌فرض Hermes | `hermes -t terminal …` (فقط ابزارهای لازم) یا Provider بزرگ‌تر؛ Context درست مدل را تنظیم کنید |
+| `Context length: not detected — using the default 256K` | Provider طول Context منتشر نمی‌کند | در جادوگر عدد واقعی را بدهید یا در پنل روی مدل تنظیم کنید |
+| HTTP 404 با Base URL بدون `/v1` (نسخه‌های قبل از 1.4.0) | مسیرهای ریشه وجود نداشت | به 1.5.0 به‌روزرسانی کنید |
+
 - شناسهٔ مدل دقیقاً همان‌طور که در `/v1/models` آمده به Provider می‌رسد (حتی با `/` و `:`، مثل `MyProvider/vendor/model:free`).
-- **Providerهای با Context کوچک:** Hermes به‌طور پیش‌فرض تعریف ده‌ها ابزار را در هر درخواست می‌فرستد. سرویس‌هایی با سقف کوچک (مثلاً سطح رایگان **Pollinations** درخواست‌های بزرگ‌تر از ۱۶٬۰۰۰ نویسه را با `HTTP 413` رد می‌کند) با این حجم کار نمی‌کنند؛ ArshiaRouter پیام خطای اصلی سرویس را بدون تغییر برمی‌گرداند. با گزینهٔ `-t` (toolsets) فقط ابزارهای لازم را فعال کنید:
-
-  ```bash
-  hermes chat -t terminal -q "..."        # فقط ابزار terminal
-  ```
-
-- طبق FAQ مستندات Hermes، حداقل Context length آن ۶۴٬۰۰۰ توکن است؛ اگر پرسیده شد، عدد واقعی مدل انتخابی را وارد کنید.
 - Hermes به‌صورت پیش‌فرض Stream می‌کند؛ ArshiaRouter برای Providerهای بدون Stream هم SSE استاندارد برمی‌گرداند.
-- اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000` (یا `/v1`) کافی است. اگر سیستم Proxy دارد، `NO_PROXY=127.0.0.1` را تنظیم کنید تا درخواست‌های محلی از Proxy عبور نکنند.
+- اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000/v1` کافی است.
 
 ### افزودن پروتکل/Adapter جدید (توسعه‌دهندگان)
 
