@@ -288,3 +288,50 @@ describe('v1.1: model testing, combos, gateway, usage, retention, restart', () =
     expect(bk.json.combos.some((c: any) => c.name === 'smart')).toBe(true);
   });
 });
+
+describe('v1.1 settings: streaming switch, default model, upstream error redaction', () => {
+  let t: TestApp;
+  let up: MockUpstream;
+  let key: { id: number; secret: string };
+  beforeAll(async () => {
+    up = await startMockUpstream('s');
+    t = await createTestApp();
+    const p = await addProvider(t, 'S', `${up.url}/v1`, ['sk-test-secret-123456']);
+    await t.admin('POST', `/api/admin/providers/${p}/sync-models`, {});
+    key = await createKey(t);
+  });
+  afterAll(async () => {
+    await t?.close();
+    await up?.close();
+  });
+
+  it('rejects streaming when disabled and routes "default" to the configured default model', async () => {
+    await t.admin('PUT', '/api/admin/router/settings', { streamingEnabled: false });
+    const s = await chat(t, key.secret, { model: 'S/gpt-mock', stream: true });
+    expect(s.status).toBe(400);
+    expect(s.json.error.code).toBe('streaming_disabled');
+    await t.admin('PUT', '/api/admin/router/settings', { streamingEnabled: true, defaultModel: 'S/gpt-mock' });
+    const d = await chat(t, key.secret, { model: 'default' });
+    expect(d.status).toBe(200);
+    expect(d.headers.get('x-arshiarouter-model')).toBe('gpt-mock');
+    const missing = await fetch(`${t.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key.secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] })
+    });
+    expect(missing.status).toBe(200);
+  });
+
+  it('redacts credential-looking strings in upstream errors forwarded to clients', async () => {
+    up.modes.set('sk-test-secret-123456', 'echoKey');
+    const r = await chat(t, key.secret, { model: 'S/gpt-mock' });
+    expect(r.status).toBe(400);
+    expect(r.text).toContain('Incorrect API key provided');
+    expect(r.text).not.toContain('secret-123456');
+    const id = (await t.admin('GET', '/api/admin/models')).json.find((m: any) => m.upstreamId === 'gpt-mock').id;
+    const mt = await t.admin('POST', `/api/admin/models/${id}/test`, {});
+    expect(mt.json.httpStatus).toBe(400);
+    expect(mt.json.error).not.toContain('secret-123456');
+    up.modes.delete('sk-test-secret-123456');
+  });
+});

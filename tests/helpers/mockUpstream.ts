@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-export type MockMode = 'ok' | 'fail500' | 'fail429' | 'quota' | 'fail401' | 'fail400' | 'hang' | 'streamBreak' | 'slowFirstByte' | 'badJson';
+export type MockMode = 'ok' | 'fail500' | 'fail429' | 'quota' | 'fail401' | 'fail400' | 'hang' | 'streamBreak' | 'slowFirstByte' | 'badJson' | 'echoKey';
 
 export interface MockUpstream {
   url: string;
@@ -66,6 +66,7 @@ export async function startMockUpstream(name = 'mock'): Promise<MockUpstream> {
     if (mode === 'fail429') return json(429, { error: { message: 'rate limited' } }, { 'retry-after': '2' });
     if (mode === 'quota') return json(429, { error: { message: 'You exceeded your current quota', type: 'insufficient_quota' } });
     if (mode === 'fail401') return json(401, { error: { message: 'invalid api key' } });
+    if (mode === 'echoKey') return json(400, { error: { message: `Incorrect API key provided: ${key}` } });
     if (mode === 'fail400') return json(400, { error: { message: 'bad request: context_length_exceeded' } });
 
     const isAnthropic = url.pathname.startsWith('/anthropic');

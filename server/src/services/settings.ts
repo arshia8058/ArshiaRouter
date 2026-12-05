@@ -24,7 +24,11 @@ export const routerSettingsSchema = z.object({
   authCooldownMs: z.number().int().min(0).max(86_400_000).default(600_000),
   healthCheckIntervalSec: z.number().int().min(0).max(86_400).default(300),
   skipCapabilityMismatch: z.boolean().default(true),
-  streamUsage: z.boolean().default(true)
+  streamUsage: z.boolean().default(true),
+  /** Allow `stream: true` requests through the gateway. */
+  streamingEnabled: z.boolean().default(true),
+  /** Model / alias / combo used when a request omits `model` or sends "default" / "auto". Empty = model required. */
+  defaultModel: z.string().trim().max(300).default('')
 });
 
 export const generalSettingsSchema = z.object({

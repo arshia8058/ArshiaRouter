@@ -3,6 +3,7 @@ import type { SettingsService, Strategy } from '../services/settings.js';
 import type { HttpClient, HttpResponse } from '../services/http.js';
 import { readBuffer, readText } from '../services/http.js';
 import type { LogService } from '../services/logging.js';
+import { redact } from '../services/logging.js';
 import { getAdapter } from '../adapters/registry.js';
 import type { AdapterContext, GatewayRequest, StreamTranslator, Usage } from '../adapters/types.js';
 import { CircuitBreakers } from './circuit.js';
@@ -396,7 +397,9 @@ export class RouterEngine {
     if (err.kind === 'ssrf') status = 502;
     if (status < 400 || status > 599) status = 502;
     const code = err.kind === 'client' ? 'upstream_invalid_request' : exhausted ? 'all_providers_failed' : err.kind;
-    const msg = err.kind === 'client' ? err.message : `${exhausted ? 'All providers failed. ' : ''}Last error from upstream (${err.kind}): ${err.message}`;
+    // upstream bodies are forwarded to the client: strip anything that looks like a credential first
+    const safe = redact(err.message).slice(0, 2000);
+    const msg = err.kind === 'client' ? safe : `${exhausted ? 'All providers failed. ' : ''}Last error from upstream (${err.kind}): ${safe}`;
     const headers: Record<string, string> = {};
     if (err.retryAfterMs && (status === 429 || status === 503)) headers['retry-after'] = String(Math.ceil(err.retryAfterMs / 1000));
     return { kind: 'error', status, body: openAIError(status, msg, code), headers, meta };

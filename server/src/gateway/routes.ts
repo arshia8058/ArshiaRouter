@@ -124,7 +124,10 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       } else {
         const body = req.body as Record<string, any> | undefined;
         if (!body || typeof body !== 'object' || Array.isArray(body)) return sendError(reply, 400, 'Request body must be a JSON object.', 'invalid_body');
+        const def = settings.router.defaultModel;
+        if (def && (body.model == null || body.model === '' || body.model === 'default' || body.model === 'auto')) body.model = def;
         if (typeof body.model !== 'string' || !body.model.trim() || body.model.length > 300) return sendError(reply, 400, "Missing or invalid field 'model'.", 'missing_model');
+        if (body.stream === true && !settings.router.streamingEnabled) return sendError(reply, 400, 'Streaming is disabled on this router.', 'streaming_disabled');
         if (endpoint === 'chat' && (!Array.isArray(body.messages) || body.messages.length === 0)) {
           return sendError(reply, 400, "'messages' must be a non-empty array.", 'invalid_messages');
         }
