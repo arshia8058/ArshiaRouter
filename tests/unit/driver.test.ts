@@ -110,6 +110,19 @@ describe('sql.js persistence', () => {
   });
 });
 
+describe.skipIf(!loadNodeSqlite())('node:sqlite driver lock file', () => {
+  // `node index.js --rollback --with-data` refuses to replace the database while <db>.lock names a live process.
+  // The sql.js driver always wrote it; the node:sqlite driver did not, so the CLI swapped the DB (and deleted the
+  // -wal file) under a running Node 22 server.
+  it('records the owning pid in <db>.lock while open and removes it on close', async () => {
+    const file = path.join(tmp(), 'arshiarouter.db');
+    const db = await openDatabase(file, { driver: 'node' });
+    expect(fs.readFileSync(`${file}.lock`, 'utf8').trim()).toBe(String(process.pid));
+    db.close();
+    expect(fs.existsSync(`${file}.lock`)).toBe(false);
+  });
+});
+
 describe('hosting config', () => {
   it('parses PORT as number or socket/pipe path', () => {
     expect(parsePort(undefined)).toEqual({ port: 3000 });

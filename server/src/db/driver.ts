@@ -219,9 +219,13 @@ function openNode(file: string): DB {
         }
       }
       db.close();
+      if (file !== ':memory:') releasePidFile(`${file}.lock`);
     }
   };
   if (file !== ':memory:') {
+    // Not a lock for this driver (SQLite locks the file itself): it tells `node index.js --rollback --with-data`
+    // that a live server still has the database open.
+    writePidFile(`${file}.lock`);
     try {
       api.pragma('journal_mode = WAL');
     } catch {
@@ -291,6 +295,22 @@ function pidAlive(pid: number): boolean {
     return true;
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function writePidFile(lockFile: string) {
+  try {
+    fs.writeFileSync(lockFile, String(process.pid));
+  } catch {
+    /* informational only */
+  }
+}
+
+function releasePidFile(lockFile: string) {
+  try {
+    if (fs.readFileSync(lockFile, 'utf8').trim() === String(process.pid)) fs.rmSync(lockFile, { force: true });
+  } catch {
+    /* already gone */
   }
 }
 
