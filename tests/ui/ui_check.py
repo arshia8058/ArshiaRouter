@@ -13,9 +13,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.2"))
+SHOT_DIR = os.environ.get("SHOT_DIR", os.path.join(os.path.dirname(ROOT), "screenshots-v1.3"))
 PAGES = ["dashboard", "providers", "models", "combos", "testing", "keys", "analytics", "logs", "settings"]
 USER, PASS = "admin", "Ui-Check-Pass-123!"
+GH_TOKEN = "github_pat_UI_CHECK_0000000000"
 
 
 class Mock(BaseHTTPRequestHandler):
@@ -31,6 +32,16 @@ class Mock(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        # fake GitHub API for the in-panel updater (private repo: 404 without the token)
+        if self.path.startswith("/gh/repos/"):
+            if self.headers.get("authorization") != "Bearer " + GH_TOKEN:
+                return self._json(404, {"message": "Not Found"})
+            if self.path == "/gh/repos/arshia8058/ArshiaRouter/releases/latest":
+                return self._json(200, {"tag_name": "v9.9.0", "name": "ArshiaRouter v9.9.0", "draft": False, "prerelease": False,
+                                        "published_at": "2026-12-05T10:00:00Z", "html_url": "https://github.com/arshia8058/ArshiaRouter/releases/tag/v9.9.0",
+                                        "body": "## تغییرات\n- به‌روزرسانی از داخل پنل\n- رفع چند اشکال کوچک\n- Improved streaming stability",
+                                        "assets": [{"name": "ArshiaRouter-v9.9.0.zip", "state": "uploaded", "size": 1280000, "url": "http://127.0.0.1:1/asset", "browser_download_url": "https://example.invalid/a.zip"}]})
+            return self._json(404, {"message": "Not Found"})
         if self.path.endswith("/models"):
             return self._json(200, {"object": "list", "data": [{"id": i, "object": "model"} for i in ["gpt-mock", "fast-mock", "embed-mock", "broken-mock"]]})
         self._json(404, {"error": {"message": "nope"}})
@@ -68,7 +79,8 @@ def main():
     mock_url = f"http://127.0.0.1:{mock.server_address[1]}/v1"
     port = free_port()
     data = tempfile.mkdtemp(prefix="arshia-ui-")
-    env = dict(os.environ, PORT=str(port), HOST="127.0.0.1", DATA_DIR=data, ADMIN_USERNAME=USER, ADMIN_PASSWORD=PASS, WEB_DIR=os.path.join(ROOT, "dist/web"))
+    env = dict(os.environ, PORT=str(port), HOST="127.0.0.1", DATA_DIR=data, ADMIN_USERNAME=USER, ADMIN_PASSWORD=PASS, WEB_DIR=os.path.join(ROOT, "dist/web"),
+               ARSHIA_SELF_UPDATE="1", UPDATE_API_BASE=f"http://127.0.0.1:{mock.server_address[1]}/gh")
     srv = subprocess.Popen(["node", os.path.join(ROOT, "dist/server/index.js")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
     failures = []
@@ -114,6 +126,12 @@ def main():
             for model in ["smart", "mock-openai/gpt-mock", "fast-chain", "backup/fast-mock"]:
                 r = req.post(base + "/v1/chat/completions", data={"model": model, "messages": [{"role": "user", "content": "hi"}]}, headers={"authorization": f"Bearer {key['secret']}"})
                 assert r.ok, (model, r.status, r.text())
+            # updater: first a check without the token (private repo → clear error), then with it
+            r = api("post", "/api/admin/update/check", {})
+            assert r.status == 502 and r.json().get("code") == "github_token_required", r.text()
+            assert api("put", "/api/admin/update/config", {"token": GH_TOKEN}).ok
+            r = api("post", "/api/admin/update/check", {})
+            assert r.ok and r.json()["newer"] and GH_TOKEN not in r.text(), r.text()
             time.sleep(1.2)  # batched log writer
 
             for width, height, tag in [(390, 844, "mobile-390"), (1366, 900, "desktop-1366")]:
@@ -133,6 +151,20 @@ def main():
                     print(f"{tag:13} {name:10} overflow={overflow:<4} console_errors={len(errors)} {status}")
                     if errors or overflow > 0:
                         failures.append((tag, name, overflow, list(errors)))
+                # updater card (Settings → System) and its install confirmation (cancelled)
+                errors.clear()
+                page.goto(f"{base}/#/settings?tab=update"); page.reload(); page.wait_for_load_state("networkidle"); page.wait_for_timeout(700)
+                assert page.get_by_text("منبع به‌روزرسانی (GitHub Releases)").count() > 0, "update card missing"
+                overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+                page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-settings-update.png"), full_page=True)
+                status = "ok" if not errors and overflow <= 0 else "FAIL"
+                print(f"{tag:13} update     overflow={overflow:<4} console_errors={len(errors)} {status}")
+                if errors or overflow > 0:
+                    failures.append((tag, "settings-update", overflow, list(errors)))
+                page.get_by_role("button", name="نصب نسخهٔ 9.9.0").click()
+                page.wait_for_timeout(400)
+                page.screenshot(path=os.path.join(SHOT_DIR, f"{tag}-settings-update-confirm.png"))
+                page.keyboard.press("Escape")
                 # extra interactive views: combo test modal and model test detail
                 page.goto(f"{base}/#/combos"); page.wait_for_load_state("networkidle")
                 page.get_by_role("button", name="تست").first.click()

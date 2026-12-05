@@ -113,7 +113,7 @@ function Page({ route, navigate, onSettingsChanged }: { route: string; navigate:
     case 'logs':
       return <LogsPage />;
     case 'settings':
-      return <SettingsPage onChanged={onSettingsChanged} initialTab={window.location.hash.includes('router') ? 'router' : undefined} />;
+      return <SettingsPage onChanged={onSettingsChanged} initialTab={window.location.hash.includes('router') ? 'router' : window.location.hash.includes('update') ? 'system' : undefined} />;
     default:
       return <DashboardPage navigate={navigate} />;
   }

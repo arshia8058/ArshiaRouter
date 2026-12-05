@@ -4,11 +4,17 @@ import { api, post, put } from '../lib/api';
 import { ago, bytes, dateTime, duration, fa } from '../lib/format';
 import { Badge, Button, Card, ErrorBanner, Field, HeaderExtra, Input, Loading, Modal, NumberInput, PageHeader, Select, Tabs, Textarea, Toggle, useConfirm, useToast } from '../components/ui';
 import { RouterPage } from './Router';
+import { UpdatePanel } from './UpdatePanel';
 
 type SettingsTab = 'general' | 'router' | 'security' | 'system';
 
 export function SettingsPage({ onChanged, initialTab }: { onChanged: () => void; initialTab?: SettingsTab }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general');
+  useEffect(() => {
+    const on = () => window.location.hash.includes('tab=update') && setTab('system');
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
   const tabs = (
     <Tabs
       value={tab}
@@ -17,7 +23,7 @@ export function SettingsPage({ onChanged, initialTab }: { onChanged: () => void;
         { value: 'general', label: 'عمومی و دسترسی' },
         { value: 'router', label: 'Router و Routing' },
         { value: 'security', label: 'امنیت' },
-        { value: 'system', label: 'سیستم و پشتیبان' }
+        { value: 'system', label: 'سیستم و به‌روزرسانی' }
       ]}
     />
   );
@@ -27,7 +33,7 @@ export function SettingsPage({ onChanged, initialTab }: { onChanged: () => void;
         <RouterPage />
       ) : (
         <>
-          <PageHeader eyebrow="Settings" title="تنظیمات" desc="تنظیمات عمومی و دسترسی، Router، امنیت، نگهداری گزارش‌ها و پشتیبان‌گیری." />
+          <PageHeader eyebrow="Settings" title="تنظیمات" desc="تنظیمات عمومی و دسترسی، Router، امنیت، به‌روزرسانی، نگهداری گزارش‌ها و پشتیبان‌گیری." />
           {tab === 'general' && (
             <div className="grid gap-4 lg:grid-cols-2">
               <GeneralSettings onChanged={onChanged} />
@@ -40,6 +46,7 @@ export function SettingsPage({ onChanged, initialTab }: { onChanged: () => void;
           )}
           {tab === 'system' && (
             <div className="grid gap-4 lg:grid-cols-2">
+              <UpdatePanel />
               <SystemInfo />
               <BackupRestore />
             </div>

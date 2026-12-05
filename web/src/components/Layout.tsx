@@ -81,6 +81,8 @@ export function Layout({
 }) {
   const [drawer, setDrawer] = useState(false);
   const [theme, toggleTheme] = useTheme();
+  const overview = useApi<any>('/api/admin/overview', { interval: 10_000 }).data;
+  const update = overview?.update as { available: boolean; latest: string | null } | undefined;
   const current = NAV.find((n) => n.id === route) ?? NAV[0];
 
   useEffect(() => setDrawer(false), [route]);
@@ -108,6 +110,11 @@ export function Layout({
                 {route === n.id && <span className="absolute inset-y-1.5 right-0 w-[3px] rounded-full bg-accent" aria-hidden />}
                 <Icon name={n.icon} className="h-[18px] w-[18px] shrink-0" />
                 {n.label}
+                {n.id === 'settings' && update?.available && (
+                  <span className="mr-auto rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title={`نسخهٔ جدید ${update.latest} موجود است`}>
+                    جدید
+                  </span>
+                )}
               </a>
             ))}
           </div>
@@ -124,8 +131,9 @@ export function Layout({
           <Logo name={instanceName} version={version} />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-3">{navList}</div>
-        <div className="px-3 pb-3">
-          <LiveStatus online={online} />
+        <div className="space-y-2 px-3 pb-3">
+          <UpdateNotice update={update} onOpen={() => setDrawer(false)} />
+          <LiveStatus online={online} data={overview} />
         </div>
         <div className="border-t border-line p-3">
           <div className="flex items-center justify-between rounded-lg px-2 py-1.5">
@@ -147,8 +155,9 @@ export function Layout({
             <IconButton icon="close" label="بستن منو" onClick={() => setDrawer(false)} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">{navList}</div>
-          <div className="px-3 py-2">
-            <LiveStatus online={online} />
+          <div className="space-y-2 px-3 py-2">
+            <UpdateNotice update={update} onOpen={() => setDrawer(false)} />
+            <LiveStatus online={online} data={overview} />
           </div>
           <div className="mt-auto border-t border-line p-3">
             <button onClick={onLogout} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-bad hover:bg-bad/10">
@@ -202,7 +211,10 @@ export function Layout({
             );
           })}
           <button onClick={() => setDrawer(true)} className={cx('flex flex-col items-center gap-1 py-2 text-[10px]', !MOBILE_NAV.includes(route) ? 'text-accent' : 'text-muted')}>
-            <Icon name="dots" className="h-5 w-5" />
+            <span className="relative">
+              <Icon name="dots" className="h-5 w-5" />
+              {update?.available && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-accent" aria-label="نسخهٔ جدید" />}
+            </span>
             بیشتر
           </button>
         </div>
@@ -211,9 +223,29 @@ export function Layout({
   );
 }
 
+function UpdateNotice({ update, onOpen }: { update?: { available: boolean; latest: string | null }; onOpen?: () => void }) {
+  if (!update?.available) return null;
+  return (
+    <a
+      href="#/settings?tab=update"
+      onClick={(e) => {
+        e.preventDefault();
+        window.location.hash = '#/settings?tab=update';
+        onOpen?.();
+      }}
+      className="flex items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 p-3 text-[11.5px] font-medium text-accent hover:bg-accent/15"
+    >
+      <Icon name="download" className="h-4 w-4 shrink-0" />
+      <span>
+        نسخهٔ جدید <span className="ltr">v{update.latest}</span> منتشر شده است
+        <span className="block text-[10.5px] font-normal opacity-80">برای نصب: تنظیمات ← سیستم</span>
+      </span>
+    </a>
+  );
+}
+
 /** Real-time router status (polled from the overview endpoint while the tab is visible). */
-function LiveStatus({ online }: { online: boolean }) {
-  const { data } = useApi<any>('/api/admin/overview', { interval: 10_000 });
+function LiveStatus({ online, data }: { online: boolean; data: any }) {
   const st: string = !online ? 'offline' : data?.routerStatus ?? 'loading';
   const map: Record<string, { label: string; tone: string }> = {
     healthy: { label: 'Router سالم است', tone: 'ok' },
