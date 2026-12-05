@@ -8,6 +8,8 @@
 - ساختار پنل و تجربهٔ کاربری با الهام از [Amyrax Panel](https://amyraxvpn-main.github.io/Amyrax-Panel/)
 - همهٔ کدها از ابتدا نوشته شده‌اند. جزئیات بررسی و معماری: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
+> **تازه‌های 1.3.1:** رفع ۴ باگ (قفل دیتابیس node:sqlite هنگام `--rollback --with-data`، خطای وسط Stream در Custom HTTP، شناسهٔ مدل دارای `%` در `/v1/models/{id}`، تغییر نام Alias به نام Combo)، به‌روزرسانی امنیتی `@fastify/static` 11 و `zod` 4، و اختیاری شدن توکن GitHub برای به‌روزرسانی. جزئیات در [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## فهرست
@@ -32,6 +34,7 @@
 - [عیب‌یابی](#عیبیابی)
 - [توسعه و تست](#توسعه-و-تست)
 - [مجوز و قدردانی](#مجوز-و-قدردانی)
+- [تغییرات نسخه‌ها (CHANGELOG)](CHANGELOG.md)
 
 ---
 
@@ -185,7 +188,7 @@ README-INSTALL.md راهنمای کوتاه نصب
 ```bash
 mkdir -p /opt/arshiarouter && cd /opt/arshiarouter
 # فایل ZIP را از صفحهٔ Releases دانلود کنید، سپس:
-unzip ArshiaRouter-v1.3.0.zip
+unzip ArshiaRouter-v1.3.1.zip
 node index.js                 # پورت پیش‌فرض 3000
 PORT=8080 node index.js       # پورت دلخواه
 ```
