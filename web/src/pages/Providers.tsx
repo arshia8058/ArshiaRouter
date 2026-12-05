@@ -471,7 +471,7 @@ function ProviderModal({ provider, meta, onClose, onSaved }: { provider: Provide
             </Field>
           )}
           <Field label="نام Provider" hint="هر نامی (فارسی، فاصله، …) به‌جز «/». در نام مدل‌ها: نام/مدل">
-            <Input dir="auto" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="My Provider" maxLength={64} />
+            <Input dir="auto" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="My Provider" maxLength={128} />
           </Field>
           <Field label="پروتکل API" hint={adapter?.description}>
             <Select value={form.adapter} onChange={(e) => set('adapter', e.target.value)}>

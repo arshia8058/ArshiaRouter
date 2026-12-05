@@ -23,18 +23,18 @@ const providerName = z
   .string()
   .trim()
   .min(1)
-  .max(64)
+  .max(128)
   .refine((n) => !n.includes('/'), 'نام نباید شامل / باشد (شناسهٔ مدل‌ها به شکل provider/model است)')
   .refine((n) => !/[\u0000-\u001f\u007f]/.test(n), 'نام شامل کاراکتر کنترلی است');
 const headerRecord = z
   .record(z.string(), z.string().max(4000))
   .refine((h) => Object.keys(h).length <= 30, 'حداکثر ۳۰ هدر')
-  .refine((h) => Object.keys(h).every((k) => /^[A-Za-z0-9-]{1,100}$/.test(k)), 'نام هدر نامعتبر است');
+  .refine((h) => Object.keys(h).every((k) => /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$/.test(k)), 'نام هدر نامعتبر است');
 
 const providerSchema = z.object({
   name: providerName,
   adapter: z.string().min(1).max(40),
-  baseUrl: z.string().trim().min(1).max(500),
+  baseUrl: z.string().trim().min(1).max(2000),
   enabled: z.boolean().optional(),
   priority: z.number().int().min(0).max(100000).optional(),
   weight: z.number().int().min(1).max(1000).optional(),
@@ -43,7 +43,7 @@ const providerSchema = z.object({
   headers: headerRecord.optional(),
   options: z.lazy(() => optionsSchema).optional(),
   apiKey: z.string().trim().max(4000).optional(),
-  keyLabel: z.string().trim().max(60).optional()
+  keyLabel: z.string().trim().max(120).optional()
 });
 
 const pathStr = z.string().trim().max(300).optional();
@@ -88,7 +88,7 @@ const optionsSchema = z.object({
 });
 
 const keySchema = z.object({
-  label: z.string().trim().min(1).max(60),
+  label: z.string().trim().min(1).max(120),
   key: z.string().trim().min(1).max(4000).optional(),
   enabled: z.boolean().optional(),
   priority: z.number().int().min(0).max(100000).optional(),
@@ -377,7 +377,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const body = parseBody(
         z.object({
           adapter: z.string(),
-          baseUrl: z.string().max(500),
+          baseUrl: z.string().max(2000),
           apiKey: z.string().max(4000).optional(),
           headers: headerRecord.optional(),
           options: optionsSchema.optional(),

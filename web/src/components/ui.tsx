@@ -185,31 +185,92 @@ export function NumberInput({ value, onChange, min, max, step, className, placeh
 }
 
 // ---------- Modal ----------
+/**
+ * Height/offset of the *visual* viewport. On phones the soft keyboard shrinks the visual viewport
+ * (iOS, and Android Chrome without interactive-widget=resizes-content) while 100vh/100dvh stay the
+ * same, so a dialog sized with vh ends up with its fields and buttons hidden behind the keyboard.
+ */
+function useVisualViewport(active: boolean) {
+  const [vv, setVv] = useState<{ h: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const v = window.visualViewport;
+    const read = () => setVv(v ? { h: Math.round(v.height), top: Math.round(v.offsetTop) } : { h: window.innerHeight, top: 0 });
+    read();
+    v?.addEventListener('resize', read);
+    v?.addEventListener('scroll', read);
+    window.addEventListener('resize', read);
+    return () => {
+      v?.removeEventListener('resize', read);
+      v?.removeEventListener('scroll', read);
+      window.removeEventListener('resize', read);
+    };
+  }, [active]);
+  return vv;
+}
+
+const isCoarsePointer = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+
+/**
+ * Dialog. Root cause of the v1.3.1 "keyboard closes while typing" bug: the open-effect depended on
+ * `onClose`, which callers pass as an inline arrow, so every parent re-render (e.g. the 15 s
+ * polling of the Providers page) re-ran it and moved focus to the first focusable element (the
+ * close button), which dismisses the phone keyboard. The effect now runs once per open, reads
+ * onClose through a ref, never steals focus that is already inside the dialog, and on touch
+ * devices focuses the dialog itself instead of a field (so the keyboard does not pop up uninvited).
+ */
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const vv = useVisualViewport(open);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    setTimeout(() => ref.current?.querySelector<HTMLElement>('input,select,textarea,button')?.focus(), 30);
+    const t = setTimeout(() => {
+      const box = ref.current;
+      if (!box || box.contains(document.activeElement)) return;
+      const field = isCoarsePointer() ? null : box.querySelector<HTMLElement>('[data-dialog-body] input:not([type=hidden]),[data-dialog-body] select,[data-dialog-body] textarea');
+      (field ?? box).focus({ preventScroll: true });
+    }, 30);
     return () => {
+      clearTimeout(t);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, onClose]);
+  }, [open]);
+
+  // keep the focused field visible when the keyboard resizes the viewport
+  useEffect(() => {
+    if (!open || !vv) return;
+    const el = document.activeElement as HTMLElement | null;
+    if (el && bodyRef.current?.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+      const t = setTimeout(() => el.scrollIntoView?.({ block: 'nearest' }), 50);
+      return () => clearTimeout(t);
+    }
+  }, [open, vv?.h]);
+
   if (!open) return null;
+  const style = vv ? { top: vv.top, height: vv.h, bottom: 'auto' } : undefined;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={onClose} />
-      <div ref={ref} className={cx('relative flex max-h-[92vh] w-full animate-pop flex-col rounded-t-2xl border border-line bg-panel shadow-2xl sm:rounded-2xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" style={style} role="dialog" aria-modal="true" aria-label={title}>
+      <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={() => closeRef.current()} />
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className={cx('relative flex max-h-[calc(100%-1rem)] w-full animate-pop flex-col overscroll-contain rounded-t-2xl border border-line bg-panel shadow-2xl outline-none sm:max-h-[92%] sm:rounded-2xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <h3 className="font-semibold">{title}</h3>
-          <IconButton icon="close" label="بستن" onClick={onClose} />
+          <IconButton icon="close" label="بستن" onClick={() => closeRef.current()} />
         </div>
-        <div className="overflow-y-auto px-4 py-4">{children}</div>
-        {footer && <div className="flex flex-wrap justify-start gap-2 border-t border-line px-4 py-3">{footer}</div>}
+        <div ref={bodyRef} data-dialog-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">{children}</div>
+        {footer && <div data-dialog-footer className="flex shrink-0 flex-wrap justify-start gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
       </div>
     </div>
   );
