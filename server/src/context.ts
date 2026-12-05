@@ -17,6 +17,7 @@ import { PublicUrlService } from './services/publicurl.js';
 import { ComboRunService } from './services/combos.js';
 import { ModelTestService } from './services/modeltest.js';
 import { Maintenance } from './services/maintenance.js';
+import { UpdateService } from './update/service.js';
 
 export interface AppContext {
   config: AppConfig;
@@ -36,6 +37,7 @@ export interface AppContext {
   comboRuns: ComboRunService;
   modelTests: ModelTestService;
   maintenance: Maintenance;
+  updates: UpdateService;
   /** Actual TCP port after listen() (set by index.ts). */
   listenPort?: number;
   startedAt: number;
@@ -62,6 +64,17 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
   const comboRuns = new ComboRunService(db);
   const modelTests = new ModelTestService(db, store, http, settings, logs);
   const maintenance = new Maintenance(db, settings, logs, auth);
+  const updates = new UpdateService({
+    version: config.version,
+    appDir: config.appDir,
+    dataDir: config.dataDir,
+    dbFile,
+    enabled: config.selfUpdate,
+    db,
+    box,
+    logs,
+    settings
+  });
   const ctx: AppContext = {
     config,
     db,
@@ -83,11 +96,13 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
     comboRuns,
     modelTests,
     maintenance,
+    updates,
     startedAt: Date.now(),
     keySource: mk.source,
     dbFile,
     async close() {
       maintenance.stop();
+      updates.stop();
       healthChecker.stop();
       logs.stop();
       await http.close().catch(() => undefined);

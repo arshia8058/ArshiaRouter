@@ -33,6 +33,10 @@ export interface AppConfig {
   version: string;
   /** Database driver preference: auto | node | sqljs. */
   dbDriver: 'auto' | 'node' | 'sqljs';
+  /** Folder holding index.js / public/ (what an in-panel update replaces). */
+  appDir: string;
+  /** In-panel self-update allowed (release bundle, or ARSHIA_SELF_UPDATE=1). */
+  selfUpdate: boolean;
 }
 
 export function normalizeBasePath(v: string | undefined): string {
@@ -87,6 +91,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     quiet: false,
     version: appVersion(),
     dbDriver: drv === 'node' || drv === 'sqljs' ? drv : 'auto',
+    appDir: root,
+    selfUpdate: isBundle || env.ARSHIA_SELF_UPDATE === '1',
     ...overrides
   };
 }

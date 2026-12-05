@@ -40,6 +40,8 @@ export interface DB {
   transaction<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R;
   /** Persist pending changes now (no-op for node:sqlite). */
   flush(): void;
+  /** Write a consistent copy of the whole database to `target` (must not be open elsewhere). */
+  backupTo(target: string): void;
   close(): void;
 }
 
@@ -197,6 +199,11 @@ function openNode(file: string): DB {
     transaction: makeTransaction(exec, state, () => undefined),
     flush() {
       /* writes are already on disk */
+    },
+    backupTo(target) {
+      // VACUUM INTO produces a consistent, compacted snapshot even while WAL is in use
+      fs.rmSync(target, { force: true });
+      db.prepare('VACUUM INTO ?').run(target);
     },
     close() {
       if (!open) return;
@@ -483,6 +490,13 @@ async function openSqlJsDb(file: string, opts: OpenOptions): Promise<DB> {
     transaction: makeTransaction(exec, state, () => markDirty()),
     flush() {
       if (open) save();
+    },
+    backupTo(target) {
+      if (!onDisk) throw new Error('backup of an in-memory sql.js database is not supported');
+      save(); // the file on disk is always written atomically, so after a save it is a consistent snapshot
+      const tmp = `${target}.tmp`;
+      fs.copyFileSync(file, tmp);
+      fs.renameSync(tmp, target);
     },
     close() {
       if (!open) return;

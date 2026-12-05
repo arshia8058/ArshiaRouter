@@ -10,6 +10,7 @@
  *
  * The zip never contains data/ (database, keys), so extracting a new release over an old one keeps all data.
  * Usage: node scripts/package.mjs [--skip-web]
+ *   ARSHIA_PACKAGE_VERSION=x.y.z ARSHIA_PACKAGE_OUT=dir  → test build with another version number
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,8 +23,10 @@ import yazl from 'yazl';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const version = pkg.version;
-const releaseDir = path.join(root, 'release');
+// ARSHIA_PACKAGE_VERSION / ARSHIA_PACKAGE_OUT: build a test package with another version into another folder
+// (used by scripts/e2e-update.mjs); normal releases use package.json and release/.
+const version = process.env.ARSHIA_PACKAGE_VERSION || pkg.version;
+const releaseDir = process.env.ARSHIA_PACKAGE_OUT ? path.resolve(process.env.ARSHIA_PACKAGE_OUT) : path.join(root, 'release');
 const stage = path.join(releaseDir, 'stage');
 const zipName = `ArshiaRouter-v${version}.zip`;
 const zipPath = path.join(releaseDir, zipName);
@@ -111,4 +114,4 @@ await new Promise((resolve, reject) => {
 
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
 log(`index.js ${kb(fs.statSync(path.join(stage, 'index.js')).size)}, ${files.length} files`);
-log(`done: release/${zipName} (${kb(fs.statSync(zipPath).size)})`);
+log(`done: ${path.relative(root, zipPath)} (${kb(fs.statSync(zipPath).size)})`);

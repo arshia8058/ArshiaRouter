@@ -8,6 +8,7 @@ import type { AppContext } from './context.js';
 import { registerGateway } from './gateway/routes.js';
 import { registerAuthRoutes } from './admin/auth.js';
 import { registerAdminRoutes } from './admin/routes.js';
+import { registerUpdateRoutes } from './admin/update.js';
 import { HttpError } from './admin/common.js';
 import { openAIError } from './router/errors.js';
 
@@ -127,6 +128,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   registerGateway(app, ctx);
   registerAuthRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
+  registerUpdateRoutes(app, ctx);
 
   app.get('/healthz', async () => ({ ok: true }));
 

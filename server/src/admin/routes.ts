@@ -315,7 +315,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
         topModels: analytics.byModel(r, 5),
         recentErrors: analytics.recentErrors(6),
         inflight: engine.inflightCount,
-        uptimeSec: Math.round((Date.now() - ctx.startedAt) / 1000)
+        uptimeSec: Math.round((Date.now() - ctx.startedAt) / 1000),
+        update: ctx.updates.summary()
       };
     });
 
