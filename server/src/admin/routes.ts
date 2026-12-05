@@ -80,7 +80,14 @@ const optionsSchema = z.object({
   authHeaderName: z.string().trim().max(100).regex(/^[A-Za-z0-9-]*$/, 'نام هدر احراز هویت نامعتبر است').optional(),
   authPrefix: z.string().max(40).optional(),
   authQueryParam: z.string().trim().max(100).regex(/^[A-Za-z0-9_.-]*$/, 'نام پارامتر نامعتبر است').optional(),
-  paths: z.object({ chat: pathStr, models: pathStr, embeddings: pathStr }).optional(),
+  paths: z.object({ chat: pathStr, models: pathStr, embeddings: pathStr, responses: pathStr }).optional(),
+  dropParams: z.array(z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/, 'نام پارامتر نامعتبر است')).max(50).optional(),
+  paramOverrides: z
+    .record(z.string(), z.any())
+    .refine((o) => JSON.stringify(o).length <= 20_000, 'پارامترهای اجباری بیش از حد بزرگ است')
+    .optional(),
+  forwardOpenRouterFields: z.boolean().optional(),
+  retry: z.object({ attempts: z.number().int().min(0).max(5).optional(), backoffMs: z.number().int().min(0).max(30_000).optional() }).optional(),
   extraBody: z
     .record(z.string(), z.any())
     .refine((o) => JSON.stringify(o).length <= 20_000, 'پارامترهای اضافه بیش از حد بزرگ است')

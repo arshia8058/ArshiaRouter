@@ -416,9 +416,15 @@ export class Store {
       `INSERT INTO models(provider_id, upstream_id, category, enabled, priority, weight, caps, context_length, source, created_at, updated_at)
        VALUES (?, ?, ?, 1, 100, 1, ?, ?, 'auto', ?, ?)`
     );
+    const fill = this.db.prepare(
+      `UPDATE models SET context_length = ? WHERE provider_id = ? AND upstream_id = ? AND context_length IS NULL AND source = 'auto'`
+    );
     this.db.transaction(() => {
       for (const m of remote) {
-        if (existing.has(m.id)) continue;
+        if (existing.has(m.id)) {
+          if (m.contextLength) fill.run(m.contextLength, providerId, m.id); // metadata the provider started publishing
+          continue;
+        }
         ins.run(providerId, m.id, m.category ?? 'chat', JSON.stringify(m.caps ?? { streaming: true }), m.contextLength ?? null, now, now);
         added++;
       }
@@ -583,7 +589,7 @@ export class Store {
       version: this.version,
       providers,
       providerById: new Map(providers.map((p) => [p.id, p])),
-      providerByName: new Map(providers.map((p) => [p.name.toLowerCase(), p])),
+      providerByName: providerNameMap(providers),
       keys: this.listKeys(),
       models: this.listModels(),
       aliases: this.listAliases(),
@@ -592,6 +598,31 @@ export class Store {
     this.snapshotCache = { version: this.version, data };
     return data;
   }
+}
+
+/**
+ * ASCII, whitespace-free handle for a provider name ("LLMs Relay" → "llms-relay", "رله من" → "p3").
+ * Clients such as Hermes Agent reject model ids that contain spaces, and many CLIs mangle non-ASCII,
+ * so `/v1/models` also lists `<slug>/<model>` and the resolver accepts it.
+ */
+export function providerSlug(p: { id: number; name: string }): string {
+  const s = p.name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '');
+  return s || `p${p.id}`;
+}
+
+function providerNameMap(providers: Provider[]): Map<string, Provider> {
+  const m = new Map<string, Provider>(providers.map((p) => [p.name.toLowerCase(), p]));
+  for (const p of providers) {
+    const slug = providerSlug(p);
+    if (!m.has(slug)) m.set(slug, p); // a real provider name always wins over another provider's slug
+  }
+  return m;
 }
 
 export interface CatalogSnapshot {

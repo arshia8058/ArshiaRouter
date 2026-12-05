@@ -25,7 +25,15 @@ export interface ProviderOptions {
   /** Query parameter name for authStyle=query (e.g. "key"). */
   authQueryParam?: string;
   /** Path overrides relative to the base URL; `{{model}}` is substituted. */
-  paths?: { chat?: string; models?: string; embeddings?: string };
+  paths?: { chat?: string; models?: string; embeddings?: string; responses?: string };
+  /** Request fields never sent to this provider (e.g. ["reasoning_effort", "parallel_tool_calls"]). */
+  dropParams?: string[];
+  /** Fields forced on every request (client values lose); null removes the field. */
+  paramOverrides?: Record<string, any>;
+  /** Forward OpenRouter-only fields (provider, transforms, route, plugins, models[], usage{}) to a non-OpenRouter host. */
+  forwardOpenRouterFields?: boolean;
+  /** Retry policy for this provider (pre-stream failures only): extra attempts on the same provider and base backoff. */
+  retry?: { attempts?: number; backoffMs?: number };
   /** Extra default JSON body params merged into every request (client values win). */
   extraBody?: Record<string, any>;
   /** Default upstream model id: used for `<provider>` requests, connection tests and test messages. */

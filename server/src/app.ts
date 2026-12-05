@@ -169,6 +169,10 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     if (isGatewayUrl(req.url)) return reply.code(404).send(openAIError(404, `Unknown endpoint: ${req.method} ${req.url.split('?')[0]}`, 'unknown_endpoint'));
     if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'مسیر یافت نشد', code: 'not_found' });
     const pathOnly = req.url.split('?')[0];
+    // API clients probing for other server kinds (Hermes: /props, /version, /api/tags…) get JSON, not the panel
+    const accept = String(req.headers.accept ?? '');
+    const apiClient = typeof req.headers.authorization === 'string' || (!!accept && !/text\/html|\*\/\*/.test(accept)) || (accept === '*/*' && !req.headers['sec-fetch-mode'] && !/mozilla/i.test(String(req.headers['user-agent'] ?? '')));
+    if (apiClient && req.method === 'GET') return reply.code(404).send(openAIError(404, `Unknown endpoint: ${req.method} ${pathOnly}`, 'unknown_endpoint'));
     if (req.method === 'GET' && hasWeb && !pathOnly.startsWith('/assets/') && !/\.[a-z0-9]{1,8}$/i.test(pathOnly)) {
       return sendIndex(reply);
     }

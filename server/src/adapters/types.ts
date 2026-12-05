@@ -63,6 +63,8 @@ export interface AdapterContext {
   /** Upstream model id. */
   upstreamModel: string;
   streamUsage: boolean;
+  /** Request fields to remove for this attempt (configured + learned from earlier upstream 400s). */
+  dropParams?: Set<string>;
 }
 
 export interface ProviderAdapter {

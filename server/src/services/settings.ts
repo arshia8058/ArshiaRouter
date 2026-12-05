@@ -28,7 +28,14 @@ export const routerSettingsSchema = z.object({
   /** Allow `stream: true` requests through the gateway. */
   streamingEnabled: z.boolean().default(true),
   /** Model / alias / combo used when a request omits `model` or sends "default" / "auto". Empty = model required. */
-  defaultModel: z.string().trim().max(300).default('')
+  defaultModel: z.string().trim().max(300).default(''),
+  /**
+   * What to do with a bare model id that no provider has registered (e.g. typed manually in Hermes):
+   * `all` = try every enabled provider in priority order with the id forwarded unchanged (404/unknown-model
+   * answers fail over); `provider` = send it to `unknownModelProvider`; `reject` = 404 (pre-1.5 behaviour).
+   */
+  unknownModelRouting: z.enum(['all', 'provider', 'reject']).default('all'),
+  unknownModelProvider: z.string().trim().max(128).default('')
 });
 
 export const generalSettingsSchema = z.object({

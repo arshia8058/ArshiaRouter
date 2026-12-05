@@ -62,7 +62,16 @@ export function publicModelName(provider: Provider, model: Model): string {
  *  4. `provider/anything` passthrough to an existing provider (pinned, virtual model)
  * Then model-level fallback chains are appended (when enabled).
  */
-export function resolveModel(name: string, snap: CatalogSnapshot, opts: { modelFallback: boolean }): Resolution {
+export interface UnknownModelPolicy {
+  mode: 'all' | 'provider' | 'reject';
+  provider?: string;
+}
+
+export function resolveModel(
+  name: string,
+  snap: CatalogSnapshot,
+  opts: { modelFallback: boolean; unknownModel?: UnknownModelPolicy }
+): Resolution {
   const visited = new Set<string>();
   const steps: Step[] = [];
   const fallbackQueue: string[] = [];
@@ -148,7 +157,18 @@ export function resolveModel(name: string, snap: CatalogSnapshot, opts: { modelF
     return { steps, notFound: !any, combo };
   }
 
-  const found = expand(name, 'direct', 0);
+  let found = expand(name, 'direct', 0);
+  // 6. unregistered bare id (manual model in a client): forward it unchanged instead of rejecting it
+  const policy = opts.unknownModel ?? { mode: 'reject' };
+  const bareName = name.trim();
+  const reserved = snap.combos.some((c) => c.name === bareName) || snap.aliases.some((a) => a.name === bareName); // disabled combo/alias stays unavailable
+  if (!found && bareName && policy.mode !== 'reject' && !reserved) {
+    const targets =
+      policy.mode === 'provider'
+        ? [snap.providerByName.get((policy.provider ?? '').toLowerCase())].filter((p): p is Provider => !!p && p.enabled)
+        : snap.providers.filter((p) => p.enabled).sort((a, b) => a.priority - b.priority || a.id - b.id);
+    if (targets.length) found = addStep(bareName, 'direct', targets.map((p) => ({ provider: p, model: virtualModel(p, bareName), virtual: true })), 'priority');
+  }
   let guard = 0;
   while (fallbackQueue.length && guard++ < 20) {
     const fb = fallbackQueue.shift()!;

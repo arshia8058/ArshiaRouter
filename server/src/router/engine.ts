@@ -15,6 +15,7 @@ import type { Candidate, RequestFeatures, SkippedCandidate } from './planner.js'
 import { planStep } from './planner.js';
 import type { ClassifiedError } from './errors.js';
 import { classifyHttpError, classifyNetworkError, openAIError } from './errors.js';
+import { rejectedParams } from '../adapters/common.js';
 import type { OpenAIErrorBody } from './errors.js';
 import { sseData } from '../adapters/sse.js';
 import type { AttemptTrace } from '../types.js';
@@ -167,7 +168,10 @@ export class RouterEngine {
   private plan(req: GatewayRequest, commit: boolean) {
     const snap = this.store.snapshot();
     const rs = this.settings.router;
-    const resolution = resolveModel(req.model, snap, { modelFallback: rs.modelFallbackEnabled });
+    const resolution = resolveModel(req.model, snap, {
+      modelFallback: rs.modelFallbackEnabled,
+      unknownModel: { mode: rs.unknownModelRouting, provider: rs.unknownModelProvider }
+    });
     const features = requestFeatures(req);
     const skipped: SkippedCandidate[] = [];
     const deps = {
@@ -338,14 +342,19 @@ export class RouterEngine {
         provider: c.provider,
         apiKey,
         upstreamModel: c.model.upstreamId,
-        streamUsage: c.provider.options?.streamUsage ?? rs.streamUsage
+        streamUsage: c.provider.options?.streamUsage ?? rs.streamUsage,
+        dropParams: new Set(this.learnedParams(c))
       };
+      const pr = c.provider.options?.retry;
+      const candRetries = combo && combo.retries != null ? maxRetries : pr?.attempts ?? maxRetries;
+      const backoffBase = pr?.backoffMs ?? rs.retryBackoffMs;
+      let paramStrips = 0;
 
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        if (opts.signal.aborted || meta.attempts >= maxAttempts) break;
+      for (let attempt = 0; attempt <= candRetries; attempt++) {
+        if (opts.signal.aborted || meta.attempts >= maxAttempts + paramStrips) break;
         if (attempt > 0) {
           meta.retries++;
-          const backoff = Math.min(rs.retryBackoffMaxMs, rs.retryBackoffMs * 2 ** (attempt - 1));
+          const backoff = Math.min(rs.retryBackoffMaxMs, backoffBase * 2 ** (attempt - 1));
           const jitter = Math.random() * backoff * 0.3;
           await sleep(backoff + jitter, opts.signal);
           if (opts.signal.aborted) break;
@@ -363,6 +372,19 @@ export class RouterEngine {
         lastErr = outcome.error!;
         meta.trail.push({ ...trace, status: lastErr.status, kind: lastErr.kind, error: lastErr.message.slice(0, 300) });
         if (opts.signal.aborted) break;
+        // The upstream rejected specific request fields (picky OpenAI-compatible relays answer 400 to e.g.
+        // `reasoning_effort` that Hermes Agent sends by default): retry once without them and remember it
+        // for this provider/model. Rejected before any output, so the retry is safe; bounded to 2 per candidate.
+        if ((lastErr.status === 400 || lastErr.status === 422) && req.json && paramStrips < 2) {
+          const names = rejectedParams(`${lastErr.message}\n${lastErr.upstreamBody ?? ''}`, req.json, ctx.dropParams);
+          if (names.length) {
+            for (const n of names) ctx.dropParams!.add(n);
+            this.learnParams(c, names);
+            paramStrips++;
+            attempt--;
+            continue;
+          }
+        }
         // combo policy "any": a 4xx from one model must not stop the combo — move on to the next target
         if (combo?.failover === 'any' && lastErr.kind === 'client') break;
         if (!lastErr.failover && !lastErr.retrySame) {
@@ -383,6 +405,31 @@ export class RouterEngine {
     meta.statusCode = 503;
     meta.error = 'all_candidates_unavailable';
     return { kind: 'error', status: 503, body: openAIError(503, `All providers for '${req.model}' are currently unavailable.`, 'all_providers_unavailable'), headers: {}, meta };
+  }
+
+  /** Params each provider/model rejected (learned from upstream 400s), kept for 6 h, bounded. */
+  private readonly paramMemory = new Map<string, { names: Set<string>; until: number }>();
+
+  private learnedParams(c: Candidate): string[] {
+    const k = `${c.provider.id}:${c.model.upstreamId}`;
+    const e = this.paramMemory.get(k);
+    if (!e) return [];
+    if (e.until < Date.now()) {
+      this.paramMemory.delete(k);
+      return [];
+    }
+    return [...e.names];
+  }
+
+  private learnParams(c: Candidate, names: string[]) {
+    const k = `${c.provider.id}:${c.model.upstreamId}`;
+    const e = this.paramMemory.get(k) ?? { names: new Set<string>(), until: 0 };
+    for (const n of names) e.names.add(n);
+    e.until = Date.now() + 6 * 3600_000;
+    this.paramMemory.delete(k);
+    this.paramMemory.set(k, e);
+    while (this.paramMemory.size > 1000) this.paramMemory.delete(this.paramMemory.keys().next().value!);
+    this.logs?.event?.('info', 'router', `Provider "${c.provider.name}" rejected ${names.join(', ')} for ${c.model.upstreamId}; retrying without (remembered 6 h)`);
   }
 
   private errorResult(err: ClassifiedError, c: Candidate, meta: ExecMeta, exhausted = false): ExecResult {

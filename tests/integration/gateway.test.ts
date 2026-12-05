@@ -161,8 +161,10 @@ describe('gateway: basic OpenAI-compatible API', () => {
     expect(j.text).toBe('transcribed by whisper-1');
   });
 
-  it('returns 404 model_not_found for unknown models and 400 for invalid bodies', async () => {
+  it('returns 404 model_not_found for unknown models (routing "reject") and 400 for invalid bodies', async () => {
+    t.ctx.settings.updateRouter({ unknownModelRouting: 'reject' });
     const r = await chat(t, key, { model: 'does-not-exist' });
+    t.ctx.settings.updateRouter({ unknownModelRouting: 'all' });
     expect(r.status).toBe(404);
     expect(r.json.error.code).toBe('model_not_found');
     const bad = await fetch(`${t.baseUrl}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: '{bad' });

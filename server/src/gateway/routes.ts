@@ -6,7 +6,8 @@ import { openAIError } from '../router/errors.js';
 import { readMultipartField } from '../adapters/multipart.js';
 import { modelAllowed } from '../services/apikeys.js';
 import type { ExecMeta, ExecResult } from '../router/engine.js';
-import type { ApiKey } from '../types.js';
+import type { ApiKey, Model } from '../types.js';
+import { providerSlug } from '../db/store.js';
 
 const ROUTES: Array<{ path: string; endpoint: Endpoint }> = [
   { path: '/chat/completions', endpoint: 'chat' },
@@ -32,6 +33,36 @@ const ROOT_API = /^\/(models|chat\/completions|completions|embeddings|responses|
 /** True for URLs handled by the OpenAI-compatible gateway (CORS, OpenAI-shaped errors). */
 export function isGatewayUrl(url: string): boolean {
   return url === '/v1' || url.startsWith('/v1/') || url.startsWith('/v1?') || ROOT_API.test(url);
+}
+
+/**
+ * OpenRouter-style metadata for a catalog model, only for what is actually known (synced from the
+ * provider or set by the admin). Hermes Agent reads `context_length` / `max_completion_tokens` from
+ * `/models` to size its context window — without it, it assumes 256K and overflows small models.
+ */
+export function modelMeta(m: Model): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const caps = m.caps ?? {};
+  if (m.contextLength && m.contextLength > 0) {
+    out.context_length = m.contextLength;
+    out.top_provider = { context_length: m.contextLength };
+  }
+  const capabilities: Record<string, boolean> = {};
+  for (const k of ['streaming', 'tools', 'vision', 'reasoning', 'json', 'embeddings'] as const) if (typeof caps[k] === 'boolean') capabilities[k] = caps[k]!;
+  if (Object.keys(capabilities).length) out.capabilities = capabilities;
+  if (m.category === 'chat') {
+    out.architecture = { input_modalities: caps.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] };
+    const params = ['max_tokens', 'temperature', 'top_p', 'stop'];
+    if (caps.tools) params.push('tools', 'tool_choice');
+    if (caps.reasoning) params.push('reasoning', 'reasoning_effort');
+    if (caps.json) params.push('response_format');
+    if (caps.tools !== undefined || caps.reasoning !== undefined) out.supported_parameters = params;
+  }
+  if (m.priceInput != null || m.priceOutput != null) {
+    // panel prices are per 1M tokens; OpenRouter publishes per-token strings
+    out.pricing = { prompt: String((m.priceInput ?? 0) / 1e6), completion: String((m.priceOutput ?? 0) / 1e6) };
+  }
+  return out;
 }
 
 function bearer(req: FastifyRequest): string | null {
@@ -95,9 +126,13 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       for (const m of snap.models) {
         const p = snap.providerById.get(m.providerId);
         if (!p || !p.enabled || !m.enabled) continue;
-        push(`${p.name}/${m.upstreamId}`, p.name, m.createdAt);
-        push(m.upstreamId, p.name, m.createdAt);
-        if (m.displayName) push(m.displayName, p.name, m.createdAt);
+        const meta = modelMeta(m);
+        const slug = providerSlug(p);
+        // a whitespace-free ASCII id first: Hermes rejects ids with spaces, CLIs mangle non-ASCII names
+        if (slug !== p.name) push(`${slug}/${m.upstreamId}`, slug, m.createdAt, meta);
+        push(`${p.name}/${m.upstreamId}`, p.name, m.createdAt, meta);
+        push(m.upstreamId, p.name, m.createdAt, meta);
+        if (m.displayName) push(m.displayName, p.name, m.createdAt, meta);
       }
       return data;
     };

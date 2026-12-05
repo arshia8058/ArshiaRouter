@@ -53,6 +53,9 @@ export function retryHintMs(message: string): number | undefined {
 }
 
 /** Classify an upstream HTTP error response. */
+const MODEL_MISSING_RE =
+  /(model[^.\n]{0,80}(not found|does not exist|doesn't exist|not exist|is not available|unavailable|not supported|unsupported|invalid|unknown|no access|not allowed|not permitted))|((unknown|invalid|unsupported|no such)[ _-]model)|(model_not_found|model_not_supported|invalid_model)/i;
+
 export function classifyHttpError(status: number, body: string, headers: Record<string, string | string[] | undefined> = {}): ClassifiedError {
   const message = extractUpstreamMessage(body) || `Upstream returned HTTP ${status}`;
   const hinted = retryHintMs(message);
@@ -75,6 +78,11 @@ export function classifyHttpError(status: number, body: string, headers: Record<
   if (status === 404) return { ...base, kind: 'model_unavailable', retrySame: false, failover: true, countsForCircuit: false };
   if (status === 408 || status === 409 || status === 425 || status >= 500) {
     return { ...base, kind: 'transient', retrySame: true, failover: true, countsForCircuit: true };
+  }
+  // Many relays answer an unknown / unavailable model with 400 or 422 instead of 404: that is
+  // model-specific, so another provider (or the next combo target) may still serve the request.
+  if ((status === 400 || status === 422 || status === 403) && MODEL_MISSING_RE.test(message)) {
+    return { ...base, kind: 'model_unavailable', retrySame: false, failover: true, countsForCircuit: false };
   }
   if (status === 400 || status === 413 || status === 422) {
     // invalid request: identical for every provider, return it to the client
