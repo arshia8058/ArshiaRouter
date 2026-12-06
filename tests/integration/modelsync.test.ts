@@ -102,6 +102,18 @@ describe('1.5.1 automatic model sync', () => {
     expect(rows.length).toBe(1);
   });
 
+  it('registering a model by hand that automatic discovery already added adopts the row instead of 409 (API clients keep working)', async () => {
+    const c = await t.admin('POST', '/api/admin/providers', { name: 'Adopt', adapter: 'openai-compatible', baseUrl: `${up.url}/v1`, apiKey: 'sk-adopt-1111111111' });
+    await waitFor(async () => (await listIds()).ids.includes('adopt/fresh-model-a'));
+    const m = await t.admin('POST', '/api/admin/models', { providerId: c.json.id, upstreamId: 'fresh-model-a', contextLength: 8192 });
+    expect(m.status).toBe(200);
+    expect(m.json).toMatchObject({ upstreamId: 'fresh-model-a', contextLength: 8192, source: 'manual' });
+    const rows = (await t.admin('GET', '/api/admin/models')).json.filter((x: any) => x.providerId === c.json.id && x.upstreamId === 'fresh-model-a');
+    expect(rows.length).toBe(1);
+    // a model that was already registered by hand is still a conflict
+    expect((await t.admin('POST', '/api/admin/models', { providerId: c.json.id, upstreamId: 'fresh-model-a' })).status).toBe(409);
+  });
+
   it('autoSyncModels=false keeps the old manual behaviour', async () => {
     t.ctx.settings.updateRouter({ autoSyncModels: false });
     const c = await t.admin('POST', '/api/admin/providers', { name: 'Manual Only', adapter: 'openai-compatible', baseUrl: `${up.url}/v1`, apiKey: 'sk-man-1111111111' });

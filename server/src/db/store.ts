@@ -401,6 +401,15 @@ export class Store {
     return this.getModel(id);
   }
 
+  /** Turn an auto-discovered row into a manually registered one, applying the given settings. */
+  adoptModel(id: number, patch: Partial<ModelInput>): Model | undefined {
+    const m = this.updateModel(id, patch);
+    if (!m) return undefined;
+    this.db.prepare("UPDATE models SET source = 'manual' WHERE id = ?").run(id);
+    this.touch();
+    return this.getModel(id);
+  }
+
   deleteModel(id: number): boolean {
     const r = this.db.prepare('DELETE FROM models WHERE id = ?').run(id);
     this.touch();

@@ -690,7 +690,10 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
     scope.post('/api/admin/models', async (req) => {
       const body = parseBody(modelSchema, req.body);
       if (!store.getProvider(body.providerId)) throw new HttpError(400, 'Provider نامعتبر است');
-      const dup = ctx.db.prepare('SELECT id FROM models WHERE provider_id = ? AND upstream_id = ?').get(body.providerId, body.upstreamId);
+      const dup = ctx.db.prepare('SELECT id, source FROM models WHERE provider_id = ? AND upstream_id = ?').get(body.providerId, body.upstreamId) as { id: number; source: string } | undefined;
+      // automatic discovery may already have added this id (e.g. right after the provider was created):
+      // registering it by hand adopts that row with the given settings instead of failing
+      if (dup && dup.source === 'auto') return store.adoptModel(dup.id, body);
       if (dup) throw new HttpError(409, 'این مدل برای این Provider قبلاً ثبت شده است');
       return store.createModel({ ...body, source: 'manual' });
     });
