@@ -39,6 +39,8 @@ export class ModelSyncError extends Error {}
 export class ModelSyncService {
   private readonly inflight = new Map<number, Promise<SyncOutcome>>();
   private readonly running = new Map<number, SyncStatus>();
+  /** A follow-up sync queued behind a running one because the provider changed meanwhile (one per provider). */
+  private readonly queued = new Map<number, Promise<SyncOutcome>>();
   private stopped = false;
 
   constructor(
@@ -76,13 +78,28 @@ export class ModelSyncService {
     if (this.stopped || !this.settings.router.autoSyncModels) return;
     const p = this.store.getProvider(providerId);
     if (!p || !p.enabled || !this.canList(providerId)) return;
-    this.sync(providerId, { trigger }).catch(() => undefined);
+    // the provider just changed (URL, key, protocol...): a sync already running read the old settings
+    this.sync(providerId, { trigger, fresh: true }).catch(() => undefined);
   }
 
-  async sync(providerId: number, opts: { pruneMissing?: boolean; trigger?: SyncTrigger } = {}): Promise<SyncOutcome> {
+  async sync(providerId: number, opts: { pruneMissing?: boolean; trigger?: SyncTrigger; fresh?: boolean } = {}): Promise<SyncOutcome> {
     const cur = this.inflight.get(providerId);
     if (cur) {
-      if (!opts.pruneMissing) return cur;
+      if (!opts.pruneMissing && !opts.fresh) return cur;
+      if (!opts.pruneMissing) {
+        // run once more after the current sync, with the provider's new settings (coalesced)
+        let q = this.queued.get(providerId);
+        if (!q) {
+          q = cur
+            .catch(() => undefined)
+            .then(() => {
+              this.queued.delete(providerId);
+              return this.stopped ? Promise.reject(new ModelSyncError('stopped')) : this.sync(providerId, { trigger: opts.trigger });
+            });
+          this.queued.set(providerId, q);
+        }
+        return q;
+      }
       await cur.catch(() => undefined); // a prune needs a fresh list of its own
     }
     const trigger = opts.trigger ?? 'manual';
