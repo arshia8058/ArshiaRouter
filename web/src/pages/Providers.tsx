@@ -60,6 +60,8 @@ interface ProviderView {
   keylessCircuit: { state: string } | null;
   lastProbe: { ok: boolean; error: string | null; at: number; latencyMs: number; hint?: string | null } | null;
   lastTest: DiagSummary | null;
+  modelSync: { state: 'running' | 'done'; ok: boolean | null; at: number; trigger: string; added?: number; total?: number; error?: string } | null;
+  canListModels: boolean;
   rpmUsed: number;
 }
 
@@ -195,6 +197,16 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
             <span>مدل‌ها: <b className="num text-fg">{fa(p.modelCount)}</b></span>
             {p.timeoutMs > 0 && <span>Timeout: <b className="num text-fg">{ms(p.timeoutMs)}</b></span>}
           </div>
+          {p.modelSync && (
+            <div dir="auto" className={cx('mt-1 text-[11px]', p.modelSync.state === 'running' ? 'text-muted' : p.modelSync.ok ? 'text-ok' : 'text-bad')}>
+              {p.modelSync.state === 'running'
+                ? 'در حال دریافت خودکار مدل‌ها…'
+                : p.modelSync.ok
+                  ? `دریافت مدل‌ها${p.modelSync.trigger === 'manual' ? '' : ' (خودکار)'}: ${fa(p.modelSync.added ?? 0)} جدید از ${fa(p.modelSync.total ?? 0)}`
+                  : `دریافت مدل‌ها${p.modelSync.trigger === 'manual' ? '' : ' (خودکار)'} ناموفق: ${p.modelSync.error ?? ''}`}
+              {p.modelSync.state !== 'running' && ` · ${ago(p.modelSync.at)}`}
+            </div>
+          )}
           {p.lastProbe && (
             <div className={cx('mt-1 text-[11px]', p.lastProbe.ok ? 'text-ok' : 'text-bad')}>
               آخرین بررسی: {p.lastProbe.ok ? `موفق (${ms(p.lastProbe.latencyMs)})` : p.lastProbe.error} · {ago(p.lastProbe.at)}

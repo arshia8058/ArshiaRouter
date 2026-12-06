@@ -35,7 +35,13 @@ export const routerSettingsSchema = z.object({
    * answers fail over); `provider` = send it to `unknownModelProvider`; `reject` = 404 (pre-1.5 behaviour).
    */
   unknownModelRouting: z.enum(['all', 'provider', 'reject']).default('all'),
-  unknownModelProvider: z.string().trim().max(128).default('')
+  unknownModelProvider: z.string().trim().max(128).default(''),
+  /**
+   * Fetch a provider's model list in the background when it is created, gets a key, has its URL /
+   * protocol changed or is re-enabled, so its models show up in `/v1/models` without a manual
+   * "Fetch models". Newly discovered models are enabled.
+   */
+  autoSyncModels: z.boolean().default(true)
 });
 
 export const generalSettingsSchema = z.object({

@@ -161,7 +161,7 @@ const apiKeySchema = z.object({
 });
 
 export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
-  const { store, settings, engine, healthChecker, logs, apiKeys } = ctx;
+  const { store, settings, engine, healthChecker, logs, apiKeys, modelSync } = ctx;
   const analytics = new AnalyticsService(ctx.db);
 
   const checkUrl = (url: string) => {
@@ -297,6 +297,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       keylessCircuit: keys.length === 0 ? engine.circuits.snapshot(circuitIdFor(p, null)) : null,
       lastProbe: keyless,
       lastTest: lastTestOf(p.id),
+      modelSync: modelSync.status(p.id),
+      canListModels: modelSync.canList(p.id),
       rpmUsed: Math.round(engine.limiter.count(`p${p.id}`))
     };
   };
@@ -367,6 +369,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const p = store.createProvider({ ...body, baseUrl, options });
       if (body.apiKey) store.createKey(p.id, { label: body.keyLabel || 'کلید اصلی', key: body.apiKey });
       logs.event('info', 'admin', `Provider "${p.name}" created`);
+      modelSync.auto(p.id, 'create'); // background: the response does not wait for discovery
       return providerView(store.getProvider(p.id)!);
     });
 
@@ -391,6 +394,14 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       if (body.options !== undefined || body.adapter) patch.options = checkOptions(body.adapter ?? cur.adapter, body.options ?? cur.options);
       const p = store.updateProvider(id, patch)!;
       logs.event('info', 'admin', `Provider "${p.name}" updated`);
+      // where the models come from changed (or the provider came back): rediscover in the background
+      const moved =
+        (patch.baseUrl && patch.baseUrl !== cur.baseUrl) ||
+        (patch.adapter && patch.adapter !== cur.adapter) ||
+        (patch.options && JSON.stringify(patch.options) !== JSON.stringify(cur.options)) ||
+        (patch.headers && JSON.stringify(patch.headers) !== JSON.stringify(cur.headers));
+      if (moved) modelSync.auto(p.id, 'update');
+      else if (body.enabled === true && !cur.enabled) modelSync.auto(p.id, 'enable');
       return providerView(p);
     });
 
@@ -519,26 +530,12 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const p = store.getProvider(idParam(req));
       if (!p) throw new HttpError(404, 'Provider یافت نشد');
       const opts = parseBody(z.object({ pruneMissing: z.boolean().optional() }).default({}), req.body ?? {});
-      const keys = store.listKeys(p.id).filter((k) => k.enabled);
-      const pool: Array<ProviderKey | null> = keys.length ? keys : [null];
-      let lastError = 'هیچ کلید فعالی وجود ندارد';
-      let lastHint = '';
-      for (const k of pool) {
-        const r = await healthChecker.probe(p, k);
-        if (r.ok) {
-          const res = store.syncModels(p.id, r.models);
-          // models the provider no longer reports (auto-discovered only; manual models are kept)
-          const reported = new Set(r.models.map((m) => m.id));
-          const missing = store.listModels().filter((m) => m.providerId === p.id && m.source === 'auto' && !reported.has(m.upstreamId));
-          let removed = 0;
-          if (opts.pruneMissing) for (const m of missing) removed += store.deleteModel(m.id) ? 1 : 0;
-          logs.event('info', 'admin', `Synced models for "${p.name}": ${res.added} new / ${res.total} reported${removed ? `, ${removed} removed` : ''}`);
-          return { ok: true, ...res, missing: opts.pruneMissing ? 0 : missing.length, removed };
-        }
-        lastError = r.error ?? 'خطا';
-        lastHint = r.hint ?? '';
+      try {
+        // joins an automatic sync that is already running for this provider (no double discovery)
+        return await modelSync.sync(p.id, { pruneMissing: opts.pruneMissing });
+      } catch (e) {
+        throw new HttpError(502, (e as Error).message);
       }
-      throw new HttpError(502, `دریافت مدل‌ها ناموفق بود: ${lastError}${lastHint ? ` — ${lastHint}` : ''}`);
     });
 
     // Real test message through a provider (default model, a registered model or any upstream id).
@@ -634,6 +631,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext) {
       const body = parseBody(keySchema.required({ key: true }), req.body);
       const k = store.createKey(p.id, body);
       logs.event('info', 'admin', `Key "${k.label}" added to "${p.name}"`);
+      modelSync.auto(p.id, 'key');
       return keyView(k, p);
     });
 

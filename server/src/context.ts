@@ -18,6 +18,7 @@ import { ComboRunService } from './services/combos.js';
 import { ModelTestService } from './services/modeltest.js';
 import { Maintenance } from './services/maintenance.js';
 import { UpdateService } from './update/service.js';
+import { ModelSyncService } from './services/modelsync.js';
 
 export interface AppContext {
   config: AppConfig;
@@ -31,6 +32,7 @@ export interface AppContext {
   apiKeys: ApiKeyService;
   auth: AuthService;
   healthChecker: HealthChecker;
+  modelSync: ModelSyncService;
   ipLimiter: SlidingWindowLimiter;
   loginGuard: LoginGuard;
   publicUrl: PublicUrlService;
@@ -61,6 +63,7 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
   const apiKeys = new ApiKeyService(store);
   const auth = new AuthService(db, settings, config);
   const healthChecker = new HealthChecker(store, settings, http, engine, logs);
+  const modelSync = new ModelSyncService(store, settings, healthChecker, logs);
   const comboRuns = new ComboRunService(db);
   const modelTests = new ModelTestService(db, store, http, settings, logs);
   const maintenance = new Maintenance(db, settings, logs, auth);
@@ -87,6 +90,7 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
     apiKeys,
     auth,
     healthChecker,
+    modelSync,
     ipLimiter: new SlidingWindowLimiter(60_000),
     loginGuard: new LoginGuard(5, 60_000, 60 * 60_000),
     publicUrl: new PublicUrlService(config.basePath, {
@@ -104,6 +108,7 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
       maintenance.stop();
       updates.stop();
       healthChecker.stop();
+      modelSync.stop();
       logs.stop();
       await http.close().catch(() => undefined);
       db.close(); // node:sqlite: checkpoints WAL; sql.js: final atomic save

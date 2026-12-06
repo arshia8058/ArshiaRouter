@@ -107,6 +107,7 @@ export function RouterPage() {
                     <Input className="ltr" value={form.unknownModelProvider ?? ''} onChange={(e) => set('unknownModelProvider', e.target.value)} placeholder="نام Provider" />
                   </Field>
                 )}
+                <Row label="دریافت خودکار مدل‌ها" hint="وقتی Provider ساخته می‌شود، کلید می‌گیرد، آدرس/پروتکلش عوض می‌شود یا دوباره فعال می‌شود، لیست مدل‌هایش در پس‌زمینه گرفته و فعال می‌شود تا بدون «دریافت مدل‌ها» در ‎/v1/models‎ (و Hermes) دیده شود."><div className="flex justify-end"><Toggle checked={form.autoSyncModels ?? true} onChange={(v) => set('autoSyncModels', v)} /></div></Row>
                 <Row label="Failover به Provider/کلید دیگر" hint="در صورت خطای موقت، محدودیت نرخ یا خطای احراز هویت"><div className="flex justify-end"><Toggle checked={form.fallbackEnabled} onChange={(v) => set('fallbackEnabled', v)} /></div></Row>
                 <Row label="استفاده از مدل جایگزین (Fallback Model)" hint="زنجیرهٔ fallback تعریف‌شده روی هر مدل"><div className="flex justify-end"><Toggle checked={form.modelFallbackEnabled} onChange={(v) => set('modelFallbackEnabled', v)} /></div></Row>
                 <Row label="رد کردن مدل‌های ناسازگار" hint="مثلاً درخواست دارای Tools به مدلی که Tools ندارد نرود"><div className="flex justify-end"><Toggle checked={form.skipCapabilityMismatch} onChange={(v) => set('skipCapabilityMismatch', v)} /></div></Row>

@@ -35,7 +35,8 @@ export async function createTestApp(opts: { dataDir?: string; createAdmin?: bool
   });
   const ctx = await createContext(config);
   ctx.settings.updateGeneral({ allowPrivateProviderUrls: true });
-  ctx.settings.updateRouter({ retryBackoffMs: 10, retryBackoffMaxMs: 20, healthCheckIntervalSec: 0 });
+  // tests register models explicitly; tests/integration/modelsync.test.ts turns automatic discovery back on
+  ctx.settings.updateRouter({ retryBackoffMs: 10, retryBackoffMaxMs: 20, healthCheckIntervalSec: 0, autoSyncModels: false });
   const app = await buildApp(ctx);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
