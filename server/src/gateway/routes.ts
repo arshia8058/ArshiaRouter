@@ -141,6 +141,8 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
       scope.get(`${prefix}/models`, async (req, reply) => {
         const auth = authenticate(req, null);
         if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code, auth.retryAfter ? { 'retry-after': String(auth.retryAfter) } : {});
+        // the catalog changes whenever a provider/model is added: never let a client or proxy cache it
+        reply.header('cache-control', 'no-store');
         return { object: 'list', data: modelList(auth.key) };
       });
 
@@ -148,6 +150,7 @@ export function registerGateway(app: FastifyInstance, ctx: AppContext) {
         const id = String((req.params as any)['*'] ?? ''); // already URL-decoded by the router
         const auth = authenticate(req, id);
         if (!auth.ok) return sendError(reply, auth.status, auth.message, auth.code);
+        reply.header('cache-control', 'no-store');
         const m = modelList(auth.key).find((x) => x.id === id);
         if (!m) return sendError(reply, 404, `The model '${id}' does not exist`, 'model_not_found');
         return m;
