@@ -189,7 +189,6 @@ function ProviderCard({ p, adapters, reload, onEdit, onAddKey, onEditKey, onErro
           </div>
           <div className="ltr mt-1 truncate text-xs text-muted" title={p.baseUrl}>{p.baseUrl}</div>
           {p.options.note && <div dir="auto" className="mt-1 text-xs text-muted">{p.options.note}</div>}
-          {p.options.note && <div dir="auto" className="mt-1 text-xs text-muted">{p.options.note}</div>}
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
             <span>اولویت: <b className="num text-fg">{fa(p.priority)}</b></span>
             <span>وزن: <b className="num text-fg">{fa(p.weight)}</b></span>
