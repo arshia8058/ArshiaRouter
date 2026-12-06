@@ -74,4 +74,18 @@ describe('automatic model sync: changes made while a sync is running', () => {
     const v = await settled(c.json.id);
     expect(v.modelSync).toMatchObject({ ok: true, trigger: 'key' });
   });
+
+  it('an upstream error that echoes the API key is stored and returned redacted (provider card, sync-models response)', async () => {
+    up2.modes.set('default', 'echoKey');
+    const secret = 'sk-echo-SECRETVALUE123456';
+    const c = await t.admin('POST', '/api/admin/providers', { name: 'Echo Key', adapter: 'openai-compatible', baseUrl: `${up2.url}/v1`, apiKey: secret });
+    const v = await settled(c.json.id);
+    expect(v.modelSync.ok).toBe(false);
+    expect(JSON.stringify(v)).not.toContain('SECRETVALUE123456');
+    expect(String(t.ctx.settings.getState(`provider-sync:${c.json.id}`))).not.toContain('SECRETVALUE123456');
+    const m = await t.admin('POST', `/api/admin/providers/${c.json.id}/sync-models`, {});
+    expect(m.status).toBe(502);
+    expect(JSON.stringify(m.json)).not.toContain('SECRETVALUE123456');
+    up2.modes.set('default', 'ok');
+  });
 });

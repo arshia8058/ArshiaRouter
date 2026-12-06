@@ -1,7 +1,7 @@
 import type { Store } from '../db/store.js';
 import type { SettingsService } from './settings.js';
 import type { HealthChecker } from './healthcheck.js';
-import type { LogService } from './logging.js';
+import { redact, type LogService } from './logging.js';
 import type { ProviderKey } from '../types.js';
 import { getAdapter } from '../adapters/registry.js';
 
@@ -147,8 +147,9 @@ export class ModelSyncService {
         this.save(p.id, { state: 'done', ok: true, at: Date.now(), trigger, added: res.added, total: res.total });
         return { ok: true, ...res, missing: pruneMissing ? 0 : missing.length, removed };
       }
-      lastError = r.error ?? 'خطا';
-      lastHint = r.hint ?? '';
+      // upstream errors can echo the API key ("Incorrect API key provided: sk-…"): this text is persisted and shown
+      lastError = redact(r.error ?? 'خطا');
+      lastHint = redact(r.hint ?? '');
     }
     const msg = `دریافت مدل‌ها ناموفق بود: ${lastError}${lastHint ? ` — ${lastHint}` : ''}`;
     this.save(p.id, { state: 'done', ok: false, at: Date.now(), trigger, error: msg.slice(0, 500) });
