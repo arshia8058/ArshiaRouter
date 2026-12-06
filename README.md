@@ -530,17 +530,39 @@ Hermes به‌طور پیش‌فرض فیلدهایی مثل `reasoning_effort` 
 | علامت | علت | راه‌حل |
 |---|---|---|
 | `could not verify this endpoint` در جادوگر | آدرس یا کلید اشتباه، یا Proxy | `curl -H "Authorization: Bearer ar-…" https://router.example.com/v1/models` را امتحان کنید؛ روی همان سیستم `NO_PROXY=127.0.0.1,localhost` |
-| `0 model(s) visible` | مدل‌های Provider همگام نشده‌اند یا کلید API به مدل‌های خاصی محدود است | در پنل «همگام‌سازی مدل‌ها» بزنید؛ «مدل‌های مجاز» کلید را بررسی کنید |
+| `0 model(s) visible` | مدل‌های Provider همگام نشده‌اند یا کلید API به مدل‌های خاصی محدود است | خطای «دریافت مدل‌ها» روی کارت Provider را ببینید و «دریافت مدل‌ها» را بزنید؛ «مدل‌های مجاز» کلید را بررسی کنید |
 | `Model names cannot contain spaces` | نام Provider فاصله دارد | شناسهٔ `slug/…` (بدون فاصله) را از فهرست انتخاب کنید |
 | `model_not_found` برای مدل دستی | تنظیم «مدل ناشناخته» روی «رد» است | آن را «همه» کنید یا `provider/model` بفرستید |
 | `upstream_invalid_request: Unrecognized request argument …` | Provider فیلدی را نمی‌پذیرد که خودکار تشخیص داده نشد | نام فیلد را در «پارامترهایی که هرگز ارسال نشوند» بنویسید |
 | `conversation has grown too large` / `HTTP 413` | سقف کوچک Provider (مثلاً Pollinations رایگان: ۱۶٬۰۰۰ نویسه) در برابر ده‌ها ابزار پیش‌فرض Hermes | `hermes -t terminal …` (فقط ابزارهای لازم) یا Provider بزرگ‌تر؛ Context درست مدل را تنظیم کنید |
 | `Context length: not detected — using the default 256K` | Provider طول Context منتشر نمی‌کند | در جادوگر عدد واقعی را بدهید یا در پنل روی مدل تنظیم کنید |
-| HTTP 404 با Base URL بدون `/v1` (نسخه‌های قبل از 1.4.0) | مسیرهای ریشه وجود نداشت | به 1.5.0 به‌روزرسانی کنید |
+| HTTP 404 با Base URL بدون `/v1` (نسخه‌های قبل از 1.4.0) | مسیرهای ریشه وجود نداشت | به آخرین نسخه به‌روزرسانی کنید |
+| Provider تازه اضافه شده ولی مدل‌هایش در `/model` در Hermes نیست | Hermes فهرست مدل‌ها را تا **۱ ساعت** روی دیسک کش می‌کند (`~/.hermes/provider_models_cache.json`) | داخل گفتگو `/model --refresh` (پایین ↓) |
+| `⚠ Model switch to … failed (model_resolution_failed); staying on …` هنگام تایپ `/model شناسه` | باگ Hermes: نام Provider سفارشی فاصله/پرانتز دارد (مثلاً `Local (127.0.0.1:3000)` که خود جادوگر می‌سازد) | مدل را از فهرست `/model` انتخاب کنید، یا در `~/.hermes/config.yaml` زیر `custom_providers` مقدار `name:` را بدون فاصله کنید (مثلاً `name: arshiarouter`) |
 
 - شناسهٔ مدل دقیقاً همان‌طور که در `/v1/models` آمده به Provider می‌رسد (حتی با `/` و `:`، مثل `MyProvider/vendor/model:free`).
 - Hermes به‌صورت پیش‌فرض Stream می‌کند؛ ArshiaRouter برای Providerهای بدون Stream هم SSE استاندارد برمی‌گرداند.
 - اگر ArshiaRouter و Hermes روی یک سیستم هستند، `http://127.0.0.1:3000/v1` کافی است.
+
+#### Provider جدید در Hermes دیده نمی‌شود
+
+**علت (آزموده با Hermes `vgit.9efc376`):** ArshiaRouter مدل‌های Provider جدید را بلافاصله در `/v1/models` می‌گذارد (از 1.5.1 حتی بدون زدن «دریافت مدل‌ها»، در پس‌زمینه، و با `Cache-Control: no-store`). اما **خود Hermes** فهرست مدل‌های هر Endpoint را در فایل `~/.hermes/provider_models_cache.json` ذخیره می‌کند و تا **۱ ساعت** همان را نشان می‌دهد؛ بعد از ۱ ساعت هم اولین باز کردن `/model` هنوز فهرست قدیمی را نشان می‌دهد و فقط در پس‌زمینه تازه می‌کند (بار دوم فهرست جدید می‌آید). هیچ تنظیمی در Router این کش را دور نمی‌زند.
+
+**راه‌حل — بعد از افزودن Provider در پنل:**
+1. در پنل روی کارت Provider مطمئن شوید «دریافت مدل‌ها (خودکار): … جدید» سبز است (اگر قرمز است، خطا را رفع و «دریافت مدل‌ها» را بزنید).
+2. داخل گفتگوی Hermes بنویسید:
+   ```
+   /model --refresh
+   ```
+   پیام `Cleared model picker cache. Refreshing...` می‌آید و فهرست با مدل‌های جدید باز می‌شود؛ Provider را با Enter و مدل را از فهرست انتخاب کنید.
+3. بیرون از گفتگو هم می‌شود: `hermes model --refresh` (کش را پاک می‌کند و جادوگر را باز می‌کند؛ اگر فقط پاک کردن کش لازم است با Esc خارج شوید) یا پاک کردن فایل:
+   ```bash
+   rm ~/.hermes/provider_models_cache.json
+   ```
+   (اگر `HERMES_HOME` را عوض کرده‌اید، فایل در همان پوشه است.) طبق کد Hermes، در Telegram/Discord (gateway) و TUI هم `/model --refresh` پشتیبانی می‌شود (در این بررسی فقط CLI کلاسیک اجرا شد).
+4. بدون Refresh هم می‌توانید مستقیم تایپ کنید: `/model شناسهٔ-مدل` (مثلاً `/model my-provider/model-x`)؛ Hermes شناسه‌ای را که در فهرست کش‌شده‌اش نیست با هشدار می‌پذیرد و ArshiaRouter آن را مسیریابی می‌کند.
+
+> اگر تایپ `/model شناسه` با `model_resolution_failed` رد شد (معمولاً بعد از Refresh)، نام Provider سفارشی در Hermes فاصله یا پرانتز دارد — باگ خود Hermes است. از فهرست `/model` انتخاب کنید یا در `~/.hermes/config.yaml` بخش `custom_providers` مقدار `name:` را به نامی بدون فاصله مثل `arshiarouter` تغییر دهید. Default مدل (`model.default`، مثلاً Combo `Llm`) تغییری نمی‌کند.
 
 ### افزودن پروتکل/Adapter جدید (توسعه‌دهندگان)
 
